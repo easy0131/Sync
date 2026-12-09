@@ -61,12 +61,6 @@ data class ActiveLocationLoungeRoom(
     val room: LoungeChatRoomSummary,
     val cards: List<LoungeRecommendationCard>,
 )
-data class LoungeMergedPayload(
-    val deletedLoungeId: UUID,
-    val targetLoungeId: UUID,
-    val movedChatRoomIds: List<UUID>,
-    val reason: String = "OVERLAP_THRESHOLD",
-)
 private data class UserPoint(val latitude: Double, val longitude: Double)
 
 @Service
@@ -122,9 +116,9 @@ class LocationLoungeService(
             id, userId,
         )
         val created = requireLounge(id)
-        publish(RealtimeEventTypes.LOUNGE_CREATED, created)
-        publish(RealtimeEventTypes.USER_ENTERED_LOUNGE, mapOf("loungeId" to id, "userId" to userId))
-        publish(RealtimeEventTypes.LOUNGE_USER_COUNT_CHANGED, countPayload(id, 1))
+        publishChange(RealtimeEventTypes.LOUNGE_CREATED)
+        publishChange(RealtimeEventTypes.USER_ENTERED_LOUNGE)
+        publishChange(RealtimeEventTypes.LOUNGE_USER_COUNT_CHANGED)
         return created
     }
 
@@ -180,19 +174,16 @@ class LocationLoungeService(
             )
         }
         if (stableRadius != disk.radiusMeters) {
-            publish(
-                RealtimeEventTypes.LOUNGE_RADIUS_CHANGED,
-                mapOf("loungeId" to disk.id, "previousRadius" to disk.radiusMeters, "radius" to stableRadius),
-            )
+            publishChange(RealtimeEventTypes.LOUNGE_RADIUS_CHANGED)
         }
         if (previousCount != users.size) {
-            publish(RealtimeEventTypes.LOUNGE_USER_COUNT_CHANGED, countPayload(disk.id, users.size))
+            publishChange(RealtimeEventTypes.LOUNGE_USER_COUNT_CHANGED)
         }
-        (users - previous).forEach { userId ->
-            publish(RealtimeEventTypes.USER_ENTERED_LOUNGE, mapOf("loungeId" to disk.id, "userId" to userId))
+        (users - previous).forEach {
+            publishChange(RealtimeEventTypes.USER_ENTERED_LOUNGE)
         }
-        (previous - users).forEach { userId ->
-            publish(RealtimeEventTypes.USER_LEFT_LOUNGE, mapOf("loungeId" to disk.id, "userId" to userId))
+        (previous - users).forEach {
+            publishChange(RealtimeEventTypes.USER_LEFT_LOUNGE)
         }
         jdbc.update("DELETE FROM location_lounge_presence_cache WHERE lounge_id=?", disk.id)
         insideUsers.forEach { userId ->
@@ -244,17 +235,11 @@ class LocationLoungeService(
             "UPDATE location_lounges SET status='DELETED',current_user_count=0,updated_at=now() WHERE id=? AND status='MERGING'",
             sourceId,
         )
-        moved.forEach { roomId ->
-            publish(
-                RealtimeEventTypes.CHAT_ROOM_MOVED,
-                mapOf("chatRoomId" to roomId, "deletedLoungeId" to sourceId, "targetLoungeId" to targetId),
-            )
+        moved.forEach {
+            publishChange(RealtimeEventTypes.CHAT_ROOM_MOVED)
         }
-        publish(
-            RealtimeEventTypes.LOUNGE_MERGED,
-            LoungeMergedPayload(sourceId, targetId, moved),
-        )
-        publish(RealtimeEventTypes.LOUNGE_DELETED, mapOf("loungeId" to sourceId, "reason" to "MERGED"))
+        publishChange(RealtimeEventTypes.LOUNGE_MERGED)
+        publishChange(RealtimeEventTypes.LOUNGE_DELETED)
         activeDisksForUpdate().firstOrNull { it.id == targetId }?.let(::reconcilePopulation)
     }
 
@@ -286,8 +271,8 @@ class LocationLoungeService(
                 "UPDATE location_lounges SET status='DELETED',current_user_count=0,updated_at=now() WHERE id=? AND status='DELETING'",
                 id,
             )
-            rooms.forEach { publish(RealtimeEventTypes.CHAT_ROOM_DELETED, mapOf("chatRoomId" to it, "loungeId" to id)) }
-            publish(RealtimeEventTypes.LOUNGE_DELETED, mapOf("loungeId" to id, "reason" to "INSUFFICIENT_USERS"))
+            rooms.forEach { publishChange(RealtimeEventTypes.CHAT_ROOM_DELETED) }
+            publishChange(RealtimeEventTypes.LOUNGE_DELETED)
         }
     }
 
@@ -320,7 +305,7 @@ class LocationLoungeService(
             id, userId,
         )
         val room = chatRoomsUnchecked(userId, loungeId).first { it.chatRoomId == id }
-        publish(RealtimeEventTypes.CHAT_ROOM_CREATED, room)
+        publishChange(RealtimeEventTypes.CHAT_ROOM_CREATED)
         return room
     }
 
@@ -335,15 +320,7 @@ class LocationLoungeService(
             """.trimIndent(), roomId, userId,
         )
         val room = chatRoomsUnchecked(userId, loungeId).first { it.chatRoomId == roomId }
-        publish(
-            RealtimeEventTypes.CHAT_ROOM_MEMBER_JOINED,
-            mapOf(
-                "chatRoomId" to roomId,
-                "loungeId" to loungeId,
-                "userId" to userId,
-                "memberCount" to room.memberCount,
-            ),
-        )
+        publishChange(RealtimeEventTypes.CHAT_ROOM_MEMBER_JOINED)
         return room
     }
 
@@ -354,16 +331,7 @@ class LocationLoungeService(
             roomId, userId,
         )
         if (changed == 1) {
-            val loungeId = loungeIdForRoom(roomId)
-            publish(
-                RealtimeEventTypes.CHAT_ROOM_MEMBER_LEFT,
-                mapOf(
-                    "chatRoomId" to roomId,
-                    "loungeId" to loungeId,
-                    "userId" to userId,
-                    "memberCount" to activeChatRoomMemberCount(roomId),
-                ),
-            )
+            publishChange(RealtimeEventTypes.CHAT_ROOM_MEMBER_LEFT)
         }
     }
 
@@ -374,7 +342,7 @@ class LocationLoungeService(
             roomId, userId,
         )
         if (changed != 1) throw ResponseStatusException(HttpStatus.FORBIDDEN, "방장만 채팅방을 삭제할 수 있습니다.")
-        publish(RealtimeEventTypes.CHAT_ROOM_DELETED, mapOf("chatRoomId" to roomId))
+        publishChange(RealtimeEventTypes.CHAT_ROOM_DELETED)
     }
 
     @Transactional(readOnly = true)
@@ -397,6 +365,8 @@ class LocationLoungeService(
             userId,
         ).firstOrNull() ?: return null
         val (roomId, loungeId) = active
+        requireInside(userId, loungeId)
+        requireJoined(userId, roomId)
         val room = chatRoomsUnchecked(userId, loungeId).firstOrNull { it.chatRoomId == roomId } ?: return null
         return ActiveLocationLoungeRoom(room, cardsUnchecked(userId, roomId))
     }
@@ -437,7 +407,7 @@ class LocationLoungeService(
         )
         val card = cardsUnchecked(userId, roomId).firstOrNull { it.clientCardId == clientCardId }
             ?: throw ResponseStatusException(HttpStatus.CONFLICT, "추천 카드를 저장하지 못했습니다.")
-        publish(RealtimeEventTypes.RECOMMENDATION_CARD_CREATED, card)
+        publishChange(RealtimeEventTypes.RECOMMENDATION_CARD_CREATED)
         return card
     }
 
@@ -487,7 +457,7 @@ class LocationLoungeService(
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "내가 추천한 곡만 삭제할 수 있습니다.")
         }
         jdbc.update("DELETE FROM location_lounge_recommendation_cards WHERE id=?", cardId)
-        publish(RealtimeEventTypes.RECOMMENDATION_CARD_DELETED, RecommendationCardDeletedPayload(cardId, roomId))
+        publishChange(RealtimeEventTypes.RECOMMENDATION_CARD_DELETED)
     }
 
     @Transactional
@@ -505,7 +475,7 @@ class LocationLoungeService(
             """.trimIndent(),
             { rs, _ -> rs.toChatMessage() }, roomId, userId, request.clientMessageId, content,
         ).single()
-        publish(RealtimeEventTypes.CHAT_MESSAGE_CREATED, message)
+        publishChange(RealtimeEventTypes.CHAT_MESSAGE_CREATED)
         return message
     }
 
@@ -662,12 +632,6 @@ class LocationLoungeService(
         roomId,
     )
 
-    private fun activeChatRoomMemberCount(roomId: UUID): Int = jdbc.queryForObject(
-        "SELECT count(*) FROM location_lounge_chat_members WHERE chat_room_id=? AND active=true",
-        Int::class.java,
-        roomId,
-    ) ?: 0
-
     private fun requireActiveLounge(id: UUID) {
         val active = jdbc.queryForObject(
             "SELECT status='ACTIVE' FROM location_lounges WHERE id=?", Boolean::class.java, id,
@@ -699,10 +663,10 @@ class LocationLoungeService(
         jdbc.query("SELECT pg_advisory_xact_lock(hashtext(?))", { _, _ -> Unit }, key)
     }
 
-    private fun publish(type: String, payload: Any) =
-        realtime.toTopicAfterCommit(LOUNGE_TOPIC, type, payload)
-
-    private fun countPayload(id: UUID, count: Int) = mapOf("loungeId" to id, "currentUserCount" to count)
+    // Every authenticated user can subscribe here. Private contents must be fetched through
+    // REST, where current location and room membership are checked for the requesting user.
+    private fun publishChange(type: String) =
+        realtime.toTopicAfterCommit(LOUNGE_TOPIC, type, mapOf("refreshRequired" to true))
 
     private fun validateCoordinates(latitude: Double, longitude: Double) {
         if (!latitude.isFinite() || latitude !in -90.0..90.0 ||

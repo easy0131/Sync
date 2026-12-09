@@ -13,7 +13,10 @@ class RealtimeEventRouter(
 ) {
     fun route(destination: String, body: String): RealtimeEvent = try {
         val envelope = parseEnvelope(body)
-        when (envelope.type.uppercase(Locale.US)) {
+        if (destination == RealtimeDestinations.LOCATION_LOUNGES) {
+            // Public lounge events are refresh signals, never private chat payloads.
+            RealtimeEvent.LocationLoungeUpdated(destination, envelope)
+        } else when (envelope.type.uppercase(Locale.US)) {
             TYPE_CHAT_ROOM_CREATED -> RealtimeEvent.ChatRoomCreated(
                 destination = destination,
                 envelope = envelope.withPayload(decode(envelope.payload, ChatRoomCreatedPayload::class.java)),
@@ -60,9 +63,7 @@ class RealtimeEventRouter(
             )
 
             TYPE_ERROR, TYPE_SERVER_ERROR -> serverError(destination, envelope)
-            else -> if (destination == RealtimeDestinations.LOCATION_LOUNGES) {
-                RealtimeEvent.LocationLoungeUpdated(destination, envelope)
-            } else if (destination.startsWith("/topic/sub-lounges/")) {
+            else -> if (destination.startsWith("/topic/sub-lounges/")) {
                 RealtimeEvent.SubLoungeUpdated(destination, envelope)
             } else if (destination == RealtimeDestinations.ERRORS) {
                 serverError(destination, envelope)
