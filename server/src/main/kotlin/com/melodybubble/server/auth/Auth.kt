@@ -209,11 +209,15 @@ class AuthService(
     @Transactional
     fun refresh(request: RefreshRequest): TokenResponse {
         val hash = tokenHash(request.refreshToken)
+        // Consume only a still-valid token in the same statement that returns its owner.
+        // Concurrent updates recheck revoked_at after the winner commits; only one can rotate.
+        // Keep consumption and replacement issuance in this transaction so failures roll back both.
         val userId = jdbc.query(
-            "select user_id from refresh_tokens where token_hash=? and revoked_at is null and expires_at>now()",
+            """update refresh_tokens set revoked_at=statement_timestamp()
+               where token_hash=? and revoked_at is null and expires_at>statement_timestamp()
+               returning user_id""",
             { rs, _ -> UUID.fromString(rs.getString(1)) }, hash,
         ).firstOrNull() ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token is invalid")
-        jdbc.update("update refresh_tokens set revoked_at=now() where token_hash=?", hash)
         return issueSession(userId)
     }
 
