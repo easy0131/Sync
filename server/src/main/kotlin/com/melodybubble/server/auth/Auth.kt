@@ -200,13 +200,9 @@ class AuthService(
         if (payload.emailVerified != true || payload.email.isNullOrBlank() || payload.subject.isNullOrBlank()) {
             throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google email is not verified")
         }
-        val existingIdentity = jdbc.query(
-            "select user_id from user_identities where provider='GOOGLE' and provider_subject=?",
-            { rs, _ -> UUID.fromString(rs.getString(1)) },
-            payload.subject,
-        ).firstOrNull()
+        val existingIdentity = findGoogleIdentity(payload.subject)
         val (userId, isNewUser) = existingIdentity?.let { it to false }
-            ?: linkOrCreateGoogleUser(payload)
+            ?: createGoogleUser(payload)
         return issueSession(userId, isNewUser)
     }
 
@@ -250,39 +246,40 @@ class AuthService(
         jdbc.update("delete from users where id=?", userId)
     }
 
-    private fun linkOrCreateGoogleUser(payload: GoogleIdToken.Payload): Pair<UUID, Boolean> {
-        val existingUser = jdbc.query(
-            "select id from users where email=?",
-            { rs, _ -> UUID.fromString(rs.getString(1)) },
-            payload.email,
-        ).firstOrNull()
+    private fun findGoogleIdentity(subject: String): UUID? = jdbc.query(
+        "select user_id from user_identities where provider='GOOGLE' and provider_subject=?",
+        { rs, _ -> UUID.fromString(rs.getString(1)) },
+        subject,
+    ).firstOrNull()
+
+    private fun createGoogleUser(payload: GoogleIdToken.Payload): Pair<UUID, Boolean> {
+        val email = normalizedEmail(payload.email)
         val candidateId = UUID.randomUUID()
-        val created = if (existingUser == null) {
-            val name = payload["name"]?.toString()?.take(40)?.ifBlank { null } ?: "Google Listener"
-            jdbc.update(
-                "insert into users(id,email,password_hash,display_name) values (?,?,null,?) on conflict (email) do nothing",
-                candidateId, payload.email, name,
-            ) == 1
-        } else false
-        val userId = if (created) candidateId else existingUser ?: jdbc.query(
-            "select id from users where email=?",
-            { rs, _ -> UUID.fromString(rs.getString(1)) },
-            payload.email,
-        ).first()
+        val name = payload["name"]?.toString()?.take(40)?.ifBlank { null } ?: "Google Listener"
+        val inserted = jdbc.update(
+            "insert into users(id,email,password_hash,display_name) values (?,?,null,?) on conflict (email) do nothing",
+            candidateId, email, name,
+        )
+        if (inserted != 1) {
+            // A concurrent first login may have created this same verified Google identity.
+            // An equal email alone never proves ownership of an existing local account.
+            val concurrentIdentity = findGoogleIdentity(payload.subject)
+            if (concurrentIdentity != null) return concurrentIdentity to false
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Email is already registered; use the existing sign-in method")
+        }
         jdbc.update(
             "insert into user_privacy_settings(user_id) values (?) on conflict (user_id) do nothing",
-            userId,
+            candidateId,
         )
-        jdbc.update(
+        val identityInserted = jdbc.update(
             "insert into user_identities(provider,provider_subject,user_id,email_at_link) values ('GOOGLE',?,?,?) on conflict do nothing",
-            payload.subject, userId, payload.email,
+            payload.subject, candidateId, email,
         )
-        val linkedUserId = jdbc.query(
-            "select user_id from user_identities where provider='GOOGLE' and provider_subject=?",
-            { rs, _ -> UUID.fromString(rs.getString(1)) },
-            payload.subject,
-        ).first()
-        return linkedUserId to created
+        if (identityInserted != 1) {
+            // Roll back the candidate account with the surrounding googleLogin transaction.
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Google identity is already registered; retry sign-in")
+        }
+        return candidateId to true
     }
 }
 

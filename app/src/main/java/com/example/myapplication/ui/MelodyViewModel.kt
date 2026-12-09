@@ -546,9 +546,13 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
             _loginState.value = LoginUiState.Loading
             authRepository.googleLogin(idToken)
                 .onSuccess(::acceptSession)
-                .onFailure {
+                .onFailure { error ->
                     _loginState.value = LoginUiState.Error(
-                        "Google 로그인에 실패했습니다. 잠시 후 다시 시도해주세요."
+                        if (error is HttpException && error.code() == 409) {
+                            "이미 등록된 이메일이에요. 기존 로그인 방식으로 로그인해 주세요."
+                        } else {
+                            "Google 로그인에 실패했습니다. 잠시 후 다시 시도해주세요."
+                        }
                     )
                 }
         }
