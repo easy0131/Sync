@@ -1,5 +1,7 @@
 server:
   port: ${SERVER_PORT:8080}
+  # AuthClientAddressResolver alone decides which proxy headers can be trusted.
+  forward-headers-strategy: none
 spring:
   config:
     import: optional:file:.env[.properties]
@@ -15,6 +17,9 @@ spring:
   jackson:
     default-property-inclusion: non_null
 app:
+  auth-rate-limit:
+    # Empty means direct connections only. Set narrowly to the trusted ALB subnets at deployment.
+    trusted-proxy-cidrs: ${AUTH_TRUSTED_PROXY_CIDRS:}
   google:
     # 공개 식별자인 개발 OAuth client ID. 운영에서는 compose가 환경변수를 필수로 요구합니다.
     web-client-id: ${GOOGLE_WEB_CLIENT_ID:170698756702-dactjs85sco3reamftdjjt2brvd396cn.apps.googleusercontent.com}

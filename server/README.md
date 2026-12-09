@@ -16,6 +16,46 @@ Apple Silicon에서는 공식 PostGIS 이미지가 amd64만 제공하므로 Comp
 
 ## 제공 범위
 
+### 인증 요청 제한
+
+로그인 실패를 포함한 모든 시도를 기존 PostgreSQL의 `auth_request_rate_limits`에 기록합니다.
+`V38` 마이그레이션은 실제 서버 배포 시 적용됩니다. 별도 Redis나 유료 서비스는 필요하지 않습니다.
+
+| 요청 | IP별 제한 | 대상별 제한 |
+| --- | --- | --- |
+| 비밀번호 로그인 | 1분에 30회 | 이메일당 15분에 10회 |
+| 회원가입 | 1시간에 10회 | 이메일당 1시간에 5회 |
+| Google 로그인 | 1분에 30회 | — |
+| 로그인 유지 토큰 갱신 | 1분에 120회 | 제시한 토큰당 1분에 10회 |
+| 이메일 중복 확인 | 1분에 60회 | 이메일당 1분에 10회 |
+
+최초 요청부터 계산하는 고정 시간창이며, 제한 중의 추가 요청은 대기 시간을 늘리지 않습니다.
+초과 요청에는 `429`, `Retry-After`(초), `Cache-Control: no-store`를 반환합니다.
+이메일은 공백·대소문자를 정규화하고, IP·이메일·토큰 원문 대신 기존 `JWT_SECRET`으로 만든 용도별 HMAC만 저장합니다.
+카운터는 인증 트랜잭션과 별도로 커밋되므로 인증 실패·서버 재시작·여러 서버 인스턴스에서도 유지됩니다.
+만료된 지 하루 이상인 카운터는 매시간 정리합니다. JWT 비밀키를 교체하면 새 카운터를 사용합니다.
+
+배포 전 프록시 설정:
+
+- 로컬 직접 연결은 `AUTH_TRUSTED_PROXY_CIDRS`를 비워 둡니다. 전달 헤더를 신뢰하지 않습니다.
+- ALB 뒤에서는 ALB가 실제 연결에 사용하는 서브넷 CIDR만 쉼표로 지정합니다. 전체 인터넷 범위를 지정하지 않습니다.
+- 서버 보안 그룹은 ALB에서 오는 연결만 허용해야 하며 ALB의 X-Forwarded-For 처리는 기본 `append` 모드를 사용합니다.
+- 현재 IP 파서는 포트 없는 IP 주소를 사용하므로 ALB의 XFF 클라이언트 포트 보존 옵션은 꺼 둡니다.
+- `server.forward-headers-strategy=none`을 유지합니다. 앱의 주소 판별기가 신뢰된 직접 프록시와 마지막 XFF 주소만 확인합니다.
+- 신뢰된 프록시에서 온 요청에 XFF가 없거나 중복·유효하지 않으면 `400`으로 거절합니다. 다른 카운터로 넘어가 제한을 피할 수 없게 합니다.
+- 프록시 CIDR을 설정하지 않으면 ALB 자체 주소별로 합산되어 여러 사용자가 한도에 함께 걸릴 수 있습니다.
+
+이 방식은 [OWASP의 계정 단위 시도 제한 지침](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling)과
+[AWS의 신뢰된 ALB에서 추가한 XFF 주소 처리 규칙](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/x-forwarded-headers.html)을 따릅니다.
+
+기본 서버 테스트에 더해 실제 PostgreSQL의 동시 요청·트랜잭션·만료 처리를 확인하려면,
+루프백에만 연결된 임시 PostgreSQL의 전용 `auth_rate_limit_test` DB를 사용합니다.
+`AUTH_RATE_LIMIT_TEST_DB_URL=jdbc:postgresql://127.0.0.1:<port>/auth_rate_limit_test`를 설정한 뒤 `../gradlew test`를 실행합니다.
+이 테스트는 `postgres` 사용자와 테스트 전용 암호 `local-rate-limit-test-only`를 사용하고 해당 DB의 제한 카운터만 초기화합니다.
+환경변수가 없으면 PostgreSQL 통합 테스트는 건너뛰며, 이 주소 형식 외의 DB에서는 실행하지 않습니다.
+
+### API 및 기능
+
 - `POST /api/v1/auth/login` JWT 발급
 - 인증된 `GET /api/v1/nearby/snapshot`, `GET /api/v1/nearby/popular-tracks`, `GET /api/v1/nearby/{handle}`
 - `POST /api/v1/nearby/{handle}/reactions`, 재연결 복구용 `GET /api/v1/nearby/reactions`, 음악 상태 변경 실시간 push

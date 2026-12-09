@@ -36,4 +36,8 @@ dependencies {
 
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_21) } }
 
-tasks.withType<Test> { useJUnitPlatform() }
+tasks.withType<Test> {
+    useJUnitPlatform()
+    // Enabling the disposable PostgreSQL checks must rerun tests, even if sources are unchanged.
+    inputs.property("authRateLimitTestDatabase", providers.environmentVariable("AUTH_RATE_LIMIT_TEST_DB_URL").orElse("disabled"))
+}

@@ -1,6 +1,9 @@
 package com.melodybubble.server.config
 
 import com.melodybubble.server.auth.JwtService
+import com.melodybubble.server.auth.AuthRateLimiter
+import com.melodybubble.server.auth.AuthRateLimitFilter
+import com.melodybubble.server.auth.AuthClientAddressResolver
 import com.melodybubble.server.realtime.RealtimeSessionPolicy
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
@@ -27,6 +30,8 @@ import org.springframework.web.filter.OncePerRequestFilter
 class SecurityConfig(
     private val jwtService: JwtService,
     private val realtimeSessions: RealtimeSessionPolicy,
+    private val authRateLimiter: AuthRateLimiter,
+    private val authClientAddresses: AuthClientAddressResolver,
 ) {
     @Bean
     fun passwordEncoder(): PasswordEncoder = BCryptPasswordEncoder()
@@ -64,6 +69,7 @@ class SecurityConfig(
                 .anyRequest().authenticated()
         }
         .httpBasic(Customizer.withDefaults())
+        .addFilterBefore(AuthRateLimitFilter(authRateLimiter, authClientAddresses), UsernamePasswordAuthenticationFilter::class.java)
         .addFilterBefore(BearerFilter(jwtService, realtimeSessions), UsernamePasswordAuthenticationFilter::class.java)
         .build()
 }

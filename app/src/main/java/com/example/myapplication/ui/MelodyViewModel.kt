@@ -22,6 +22,7 @@ import com.example.myapplication.data.realtime.RealtimeConnectionState
 import com.example.myapplication.data.realtime.RealtimeDestinations
 import com.example.myapplication.data.realtime.RealtimeEvent
 import com.example.myapplication.data.remote.AuthRepository
+import com.example.myapplication.data.remote.authRateLimitMessage
 import com.example.myapplication.data.remote.ApiClient
 import com.example.myapplication.data.remote.BuildingLoungeRepository
 import com.example.myapplication.data.remote.BuildingLoungeSummaryDto
@@ -439,6 +440,10 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun handleSessionRestoreFailure(error: Throwable) {
+        authRateLimitMessage(error)?.let { message ->
+            _loginState.value = LoginUiState.Error(message)
+            return
+        }
         tokenStore.clear()
         accessToken = null
         refreshToken = null
@@ -457,7 +462,7 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
                 .onSuccess(::acceptSession)
                 .onFailure { error ->
                     _loginState.value = LoginUiState.Error(
-                        when {
+                        authRateLimitMessage(error) ?: when {
                             error is HttpException && error.code() == 401 ->
                                 "이메일 또는 비밀번호가 일치하지 않아요."
                             isNetworkFailure(error) ->
@@ -481,9 +486,9 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
                         EmailAvailabilityUiState.Unavailable(response.email)
                     }
                 }
-                .onFailure {
+                .onFailure { error ->
                     _emailAvailabilityState.value = EmailAvailabilityUiState.Error(
-                        "중복 확인에 실패했습니다. 잠시 후 다시 시도해 주세요."
+                        authRateLimitMessage(error) ?: "중복 확인에 실패했습니다. 잠시 후 다시 시도해 주세요."
                     )
                 }
         }
@@ -501,7 +506,7 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
                 .onSuccess(::acceptSession)
                 .onFailure { error ->
                     _loginState.value = LoginUiState.Error(
-                        if (error is HttpException && error.code() == 409) "이미 가입된 이메일입니다."
+                        authRateLimitMessage(error) ?: if (error is HttpException && error.code() == 409) "이미 가입된 이메일입니다."
                         else "회원가입하지 못했습니다. 입력 내용을 다시 확인해 주세요."
                     )
                 }
@@ -549,7 +554,7 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
                 .onSuccess(::acceptSession)
                 .onFailure { error ->
                     _loginState.value = LoginUiState.Error(
-                        if (error is HttpException && error.code() == 409) {
+                        authRateLimitMessage(error) ?: if (error is HttpException && error.code() == 409) {
                             "이미 등록된 이메일이에요. 기존 로그인 방식으로 로그인해 주세요."
                         } else {
                             "Google 로그인에 실패했습니다. 잠시 후 다시 시도해주세요."

@@ -150,6 +150,8 @@ private object SessionRuntime {
         val response = runCatching { OkHttpClient().newCall(request).execute() }.getOrNull()
             ?: return@synchronized null
         response.use {
+            // Throttling is temporary; keep the refresh token so the user can retry later.
+            if (it.code == 429) return@synchronized null
             if (!it.isSuccessful) return@synchronized expire(tokenStore)
             val session = runCatching { Gson().fromJson(it.body?.charStream(), TokenResponse::class.java) }.getOrNull()
                 ?: return@synchronized expire(tokenStore)

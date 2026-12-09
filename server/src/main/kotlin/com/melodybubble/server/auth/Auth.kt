@@ -285,13 +285,25 @@ class AuthService(
 
 @RestController
 @RequestMapping("/api/v1/auth")
-class AuthController(private val authService: AuthService) {
+class AuthController(private val authService: AuthService, private val rateLimiter: AuthRateLimiter) {
     @GetMapping("/email-availability")
-    fun emailAvailability(@RequestParam email: String) = authService.emailAvailability(email)
-    @PostMapping("/login") fun login(@RequestBody request: LoginRequest) = authService.login(request)
-    @PostMapping("/signup") fun signup(@RequestBody request: SignupRequest) = authService.signup(request)
+    fun emailAvailability(@RequestParam email: String): EmailAvailabilityResponse {
+        rateLimiter.enforceIdentity(AuthRateAction.EMAIL_AVAILABILITY, email)
+        return authService.emailAvailability(email)
+    }
+    @PostMapping("/login") fun login(@RequestBody request: LoginRequest): TokenResponse {
+        rateLimiter.enforceIdentity(AuthRateAction.LOGIN, request.email)
+        return authService.login(request)
+    }
+    @PostMapping("/signup") fun signup(@RequestBody request: SignupRequest): TokenResponse {
+        rateLimiter.enforceIdentity(AuthRateAction.SIGNUP, request.email)
+        return authService.signup(request)
+    }
     @PostMapping("/google") fun googleLogin(@RequestBody request: GoogleLoginRequest) = authService.googleLogin(request)
-    @PostMapping("/refresh") fun refresh(@RequestBody request: RefreshRequest) = authService.refresh(request)
+    @PostMapping("/refresh") fun refresh(@RequestBody request: RefreshRequest): TokenResponse {
+        rateLimiter.enforceIdentity(AuthRateAction.REFRESH, request.refreshToken)
+        return authService.refresh(request)
+    }
     @PostMapping("/logout")
     fun logout(
         principal: Principal,
