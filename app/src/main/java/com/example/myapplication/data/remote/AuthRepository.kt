@@ -23,14 +23,6 @@ class AuthRepository(
         authApi.googleLogin(GoogleLoginRequest(idToken))
     }
 
-    suspend fun refresh(refreshToken: String): Result<TokenResponse> = runCatching {
-        authApi.refresh(RefreshRequest(refreshToken))
-    }
-
-    suspend fun logout(accessToken: String, refreshToken: String?): Result<Unit> = runCatching {
-        authApi.logout("Bearer $accessToken", LogoutRequest(refreshToken))
-    }
-
     suspend fun completeOnboarding(
         accessToken: String,
         genres: List<String>,

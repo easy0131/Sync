@@ -10,9 +10,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-data class StoredSession(val accessToken: String, val refreshToken: String?)
-
-class SecureTokenStore(context: Context) {
+class SecureTokenStore(context: Context) : SessionStore {
     private val preferences = context.applicationContext.getSharedPreferences("secure-session", Context.MODE_PRIVATE)
     private val alias = "melody-bubble-session-key"
 
@@ -41,17 +39,22 @@ class SecureTokenStore(context: Context) {
         String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)))
     }.getOrNull()
 
-    fun save(accessToken: String, refreshToken: String?) {
+    override fun save(accessToken: String, refreshToken: String?) = synchronized(storeLock) {
         preferences.edit().putString("access", encrypt(accessToken)).apply {
             if (refreshToken == null) remove("refresh") else putString("refresh", encrypt(refreshToken))
         }.apply()
     }
 
-    fun load(): StoredSession? {
-        val access = preferences.getString("access", null)?.let(::decrypt) ?: return null
+    override fun load(): StoredSession? = synchronized(storeLock) {
+        val access = preferences.getString("access", null)?.let(::decrypt) ?: return@synchronized null
         val refresh = preferences.getString("refresh", null)?.let(::decrypt)
-        return StoredSession(access, refresh)
+        StoredSession(access, refresh)
     }
 
-    fun clear() = preferences.edit().clear().apply()
+    override fun clear() = synchronized(storeLock) { preferences.edit().clear().apply() }
+
+    private companion object {
+        // Application, UI and presence readers use separate wrappers over the same preferences.
+        val storeLock = Any()
+    }
 }

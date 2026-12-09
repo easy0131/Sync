@@ -24,6 +24,7 @@ import com.example.myapplication.data.realtime.RealtimeEvent
 import com.example.myapplication.data.remote.AuthRepository
 import com.example.myapplication.data.remote.authRateLimitMessage
 import com.example.myapplication.data.remote.ApiClient
+import com.example.myapplication.data.remote.SessionExpiredException
 import com.example.myapplication.data.remote.BuildingLoungeRepository
 import com.example.myapplication.data.remote.BuildingLoungeSummaryDto
 import com.example.myapplication.data.remote.CreateLoungeCardRequestDto
@@ -161,7 +162,6 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     private val _loginState = MutableStateFlow<LoginUiState>(LoginUiState.Idle)
     private val _emailAvailabilityState = MutableStateFlow<EmailAvailabilityUiState>(EmailAvailabilityUiState.Idle)
     @Volatile private var accessToken: String? = null
-    private var refreshToken: String? = null
     private var removeAccessTokenListener: (() -> Unit)? = null
     private var restoredSubLoungeSession = false
     private var loungeFallbackJob: Job? = null
@@ -195,29 +195,35 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
         loadGenreCatalog()
         removeAccessTokenListener = ApiClient.addAccessTokenListener { refreshedToken ->
             viewModelScope.launch {
+                if (ApiClient.currentSession()?.accessToken != refreshedToken) return@launch
                 accessToken = refreshedToken
                 repository.refreshSession(refreshedToken)
                 restoreSubLoungeSession(refreshedToken)
             }
         }
         ApiClient.configureSession(tokenStore) {
+            val expiredVersion = ApiClient.sessionVersion()
             viewModelScope.launch {
+                if (ApiClient.sessionVersion() != expiredVersion || ApiClient.currentSession() != null) return@launch
                 repository.logout()
                 accessToken = null
-                refreshToken = null
                 _loginState.value = LoginUiState.ReauthenticationRequired(null)
             }
         }
-        tokenStore.load()?.let { stored ->
+        ApiClient.currentSession()?.let { stored ->
             val storedRefresh = stored.refreshToken
             if (storedRefresh == null) {
                 restoreAccessOnlySession(stored, showLoading = true)
             } else {
                 _loginState.value = LoginUiState.Loading
                 viewModelScope.launch {
-                    authRepository.refresh(storedRefresh)
-                        .onSuccess(::acceptSession)
-                        .onFailure(::handleSessionRestoreFailure)
+                    val restoreVersion = ApiClient.sessionVersion()
+                    ApiClient.restoreSession()
+                        ?.onSuccess(::showSession)
+                        ?.onFailure { error ->
+                            if (error is CancellationException) throw error
+                            if (ApiClient.sessionVersion() == restoreVersion) handleSessionRestoreFailure(error)
+                        }
                 }
             }
         }
@@ -403,10 +409,13 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun acceptSession(response: TokenResponse) {
+    private fun acceptSession(expectedVersion: Long, response: TokenResponse) {
+        if (ApiClient.acceptSession(expectedVersion, response)) showSession(response)
+    }
+
+    private fun showSession(response: TokenResponse) {
+        if (ApiClient.currentSession()?.accessToken != response.accessToken) return
         accessToken = response.accessToken
-        refreshToken = response.refreshToken
-        tokenStore.save(response.accessToken, response.refreshToken)
         repository.authenticate(response.accessToken)
         restoreSubLoungeSession(response.accessToken)
         if (response.onboardingComplete) repository.completeOnboarding()
@@ -422,9 +431,11 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
         showLoading: Boolean,
     ) {
         if (showLoading) _loginState.value = LoginUiState.Loading
+        val restoreVersion = ApiClient.sessionVersion()
         viewModelScope.launch {
             runCatching { sessionProfileApi.me("Bearer ${stored.accessToken}") }
                 .onSuccess {
+                    if (ApiClient.sessionVersion() != restoreVersion || ApiClient.currentSession()?.accessToken != stored.accessToken) return@onSuccess
                     accessToken = stored.accessToken
                     repository.authenticate(stored.accessToken)
                     restoreSubLoungeSession(stored.accessToken)
@@ -434,23 +445,24 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 .onFailure { error ->
-                    if (showLoading) handleSessionRestoreFailure(error)
+                    if (error is CancellationException) throw error
+                    if (showLoading && ApiClient.sessionVersion() == restoreVersion) handleSessionRestoreFailure(error)
                 }
         }
     }
 
     private fun handleSessionRestoreFailure(error: Throwable) {
+        if (error is CancellationException) throw error
         authRateLimitMessage(error)?.let { message ->
             _loginState.value = LoginUiState.Error(message)
             return
         }
-        tokenStore.clear()
-        accessToken = null
-        refreshToken = null
-        _loginState.value = if (error is HttpException && error.code() in setOf(401, 403)) {
+        _loginState.value = if (error is SessionExpiredException || (error is HttpException && error.code() in setOf(401, 403))) {
+            ApiClient.invalidateSession()
+            accessToken = null
             LoginUiState.ReauthenticationRequired(null)
         } else {
-            LoginUiState.Error("온라인 세션을 복구하지 못했어요. 다시 로그인해 주세요.")
+            LoginUiState.Error("서버에 연결하지 못했어요. 로그인 정보는 보관했으니 잠시 후 다시 시도해 주세요.")
         }
     }
 
@@ -458,9 +470,12 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
         if (_loginState.value == LoginUiState.Loading) return
         viewModelScope.launch {
             _loginState.value = LoginUiState.Loading
+            val loginVersion = ApiClient.sessionVersion()
             authRepository.login(email, password)
-                .onSuccess(::acceptSession)
+                .onSuccess { acceptSession(loginVersion, it) }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    if (ApiClient.sessionVersion() != loginVersion) return@onFailure
                     _loginState.value = LoginUiState.Error(
                         authRateLimitMessage(error) ?: when {
                             error is HttpException && error.code() == 401 ->
@@ -502,9 +517,12 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
         if (_loginState.value == LoginUiState.Loading) return
         viewModelScope.launch {
             _loginState.value = LoginUiState.Loading
+            val loginVersion = ApiClient.sessionVersion()
             authRepository.signup(email, password, passwordConfirmation, displayName)
-                .onSuccess(::acceptSession)
+                .onSuccess { acceptSession(loginVersion, it) }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    if (ApiClient.sessionVersion() != loginVersion) return@onFailure
                     _loginState.value = LoginUiState.Error(
                         authRateLimitMessage(error) ?: if (error is HttpException && error.code() == 409) "이미 가입된 이메일입니다."
                         else "회원가입하지 못했습니다. 입력 내용을 다시 확인해 주세요."
@@ -514,32 +532,27 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun logout() {
-        val stored = tokenStore.load()
-        val access = stored?.accessToken ?: accessToken
-        val refresh = stored?.refreshToken ?: refreshToken
-        clearSession()
-        viewModelScope.launch {
-            if (access != null) authRepository.logout(access, refresh)
-        }
+        ApiClient.logout()
+        clearSession(clearCredentials = false)
     }
 
-    private fun clearSession() {
+    private fun clearSession(clearCredentials: Boolean = true) {
+        if (clearCredentials) ApiClient.clearSession()
         clearSelectedSubLounge()
         repository.logout()
         accessToken = null
         restoredSubLoungeSession = false
         latestSubLoungeSnapshotAt = null
-        refreshToken = null
-        tokenStore.clear()
         _loginState.value = LoginUiState.Idle
     }
 
     fun deleteAccount() {
-        val access = tokenStore.load()?.accessToken ?: accessToken ?: return
+        val access = ApiClient.currentSession()?.accessToken ?: return
+        val deleteVersion = ApiClient.sessionVersion()
         viewModelScope.launch {
             authRepository.deleteAccount(access)
-                .onSuccess { clearSession() }
-                .onFailure { repository.clearFeedback() }
+                .onSuccess { if (ApiClient.sessionVersion() == deleteVersion) clearSession() }
+                .onFailure { if (ApiClient.sessionVersion() == deleteVersion) repository.clearFeedback() }
         }
     }
 
@@ -550,9 +563,12 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
         if (_loginState.value == LoginUiState.Loading) return
         viewModelScope.launch {
             _loginState.value = LoginUiState.Loading
+            val loginVersion = ApiClient.sessionVersion()
             authRepository.googleLogin(idToken)
-                .onSuccess(::acceptSession)
+                .onSuccess { acceptSession(loginVersion, it) }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    if (ApiClient.sessionVersion() != loginVersion) return@onFailure
                     _loginState.value = LoginUiState.Error(
                         authRateLimitMessage(error) ?: if (error is HttpException && error.code() == 409) {
                             "이미 등록된 이메일이에요. 기존 로그인 방식으로 로그인해 주세요."
