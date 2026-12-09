@@ -470,7 +470,7 @@ fun MelodyBottomNavigationBar(
     }
 }
 
-private fun MainTab.icon(): ImageVector = when (this) {
+internal fun MainTab.icon(): ImageVector = when (this) {
     MainTab.HOME -> Icons.Outlined.Home
     MainTab.NEARBY -> Icons.Outlined.Radar
     MainTab.LOUNGE -> Icons.Outlined.Groups

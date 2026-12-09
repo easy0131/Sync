@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.os.Bundle
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -461,8 +465,8 @@ private fun LoungeBottomSheetPanel(
     onOpenSubLounge: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var createSheetVisible by remember { mutableStateOf(false) }
-    var roomSheetVisible by remember { mutableStateOf(false) }
+    var createSheetVisible by rememberSaveable { mutableStateOf(false) }
+    var roomSheetVisible by rememberSaveable { mutableStateOf(false) }
     val insideLounges = state.lounges.filter { it.inside }
     val entered = state.lounges.firstOrNull { it.id == state.enteredLoungeId }
     val recommended = if (insideLounges.isNotEmpty()) insideLounges else state.lounges.take(4)
@@ -1200,8 +1204,8 @@ private fun CreateSubLoungeSheet(
     onDismiss: () -> Unit,
     onCreate: (String, String?) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var style by remember { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf("") }
+    var style by rememberSaveable { mutableStateOf("") }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MossSurface,
@@ -1210,6 +1214,8 @@ private fun CreateSubLoungeSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

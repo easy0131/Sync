@@ -1197,9 +1197,9 @@ private fun AbstractNearbyMap(
                     val labelWidth = 96.dp
                     val position = marker.position.safePosition()
                     val targetX = (maxWidth * position.x - labelWidth / 2)
-                        .coerceIn(0.dp, maxWidth - labelWidth)
+                        .coerceIn(0.dp, (maxWidth - labelWidth).coerceAtLeast(0.dp))
                     val targetY = (maxHeight * position.y - 19.dp)
-                        .coerceIn(0.dp, maxHeight - 54.dp)
+                        .coerceIn(0.dp, (maxHeight - 54.dp).coerceAtLeast(0.dp))
                     val animatedX by animateDpAsState(
                         targetValue = targetX,
                         label = "nearby-bubble-x",
@@ -1209,7 +1209,7 @@ private fun AbstractNearbyMap(
                         label = "nearby-bubble-y",
                     )
                     val markerModifier = Modifier
-                        .offset(x = animatedX, y = animatedY)
+                        .offset { androidx.compose.ui.unit.IntOffset(animatedX.roundToPx(), animatedY.roundToPx()) }
                         .width(labelWidth)
                     if (marker.isCluster) {
                         ListenerClusterMapBubble(

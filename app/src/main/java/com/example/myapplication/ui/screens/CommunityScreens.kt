@@ -173,11 +173,15 @@ fun OnboardingScreen(
     onComplete: (List<String>, List<ProfileArtist>, List<ProfileTrack>) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var page by remember { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
     var acceptedTerms by rememberSaveable { mutableStateOf(false) }
     var genres by rememberSaveable { mutableStateOf(emptySet<String>()) }
-    var favoriteArtists by remember { mutableStateOf<List<ProfileArtist>>(emptyList()) }
-    var signatureTracks by remember { mutableStateOf<List<ProfileTrack>>(emptyList()) }
+    var favoriteArtists by rememberSaveable(stateSaver = ProfileArtistsSaver) {
+        mutableStateOf<List<ProfileArtist>>(emptyList())
+    }
+    var signatureTracks by rememberSaveable(stateSaver = ProfileTracksSaver) {
+        mutableStateOf<List<ProfileTrack>>(emptyList())
+    }
     var selectionDialogSection by rememberSaveable { mutableStateOf<String?>(null) }
     val titles = listOf(
         "약관을 확인해 주세요",
@@ -1011,7 +1015,7 @@ fun ChatScreen(
     onOpenProfile: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var input by remember { mutableStateOf("") }
+    var input by rememberSaveable(chat.roomId) { mutableStateOf("") }
     var inputFocused by remember { mutableStateOf(false) }
     val messageListState = rememberLazyListState()
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
@@ -1389,8 +1393,12 @@ fun MyScreen(
     var name by rememberSaveable(profile.accountAlias) { mutableStateOf(profile.accountAlias) }
     var bio by rememberSaveable(profile.bio) { mutableStateOf(profile.bio) }
     var genres by rememberSaveable(profile.genres) { mutableStateOf(profile.genres) }
-    var signatureTracks by remember(profile.signatureTracks) { mutableStateOf(profile.signatureTracks) }
-    var favoriteArtists by remember(profile.favoriteArtists) { mutableStateOf(profile.favoriteArtists) }
+    var signatureTracks by rememberSaveable(profile.signatureTracks, stateSaver = ProfileTracksSaver) {
+        mutableStateOf(profile.signatureTracks)
+    }
+    var favoriteArtists by rememberSaveable(profile.favoriteArtists, stateSaver = ProfileArtistsSaver) {
+        mutableStateOf(profile.favoriteArtists)
+    }
     val avatarEditorScope = rememberCoroutineScope()
     var avatarEditorVisible by remember { mutableStateOf(false) }
     var avatarEditorLoading by remember { mutableStateOf(false) }

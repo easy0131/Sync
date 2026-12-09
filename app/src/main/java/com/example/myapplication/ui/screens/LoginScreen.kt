@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,9 +46,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.myapplication.R
 import com.example.myapplication.data.remote.GoogleCredentialClient
+import com.example.myapplication.data.remote.GoogleSignInResult
+import com.example.myapplication.ui.components.BoundedContent
 import com.example.myapplication.ui.LoginUiState
 import com.example.myapplication.ui.EmailAvailabilityUiState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 @Composable
 fun LoginScreen(
@@ -66,10 +72,11 @@ fun LoginScreen(
     var signupMode by rememberSaveable { mutableStateOf(false) }
     var showEmailLogin by rememberSaveable { mutableStateOf(false) }
     var googleError by remember { mutableStateOf<String?>(null) }
+    var googleSignInRunning by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val googleClient = remember(context) { GoogleCredentialClient(context) }
-    val loading = state == LoginUiState.Loading
+    val loading = state == LoginUiState.Loading || googleSignInRunning
     val normalizedEmail = email.trim().lowercase()
     val validEmail = android.util.Patterns.EMAIL_ADDRESS.matcher(normalizedEmail).matches()
     val showInvalidEmail = email.isNotBlank() && !validEmail
@@ -83,14 +90,15 @@ fun LoginScreen(
     } else validLoginPassword
 
     fun submit() {
-        if (canSubmit) {
+        if (canSubmit && !googleSignInRunning && state != LoginUiState.Loading) {
             if (signupMode) onSignup(email, password, passwordConfirmation, displayName)
             else onLogin(email, password)
         }
     }
 
-    Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())
+    BoundedContent(modifier = modifier.imePadding(), maxWidth = 560.dp) { contentModifier ->
+      Column(
+        modifier = contentModifier.verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.Center,
     ) {
@@ -128,21 +136,25 @@ fun LoginScreen(
 
         Button(
             onClick = {
+                if (googleSignInRunning || state == LoginUiState.Loading) return@Button
                 googleError = null
+                googleSignInRunning = true
                 scope.launch {
-                    runCatching { googleClient.getIdToken(context) }
-                        .onSuccess(onGoogleLogin)
-                        .onFailure { error ->
-                            googleError = when {
-                                error is IllegalStateException -> "Google 로그인이 아직 설정되지 않았습니다."
-                                error::class.simpleName?.contains("Cancellation") == true -> null
-                                else -> "Google 계정을 불러오지 못했습니다. 잠시 후 다시 시도해주세요."
-                            }
+                    try {
+                        val result = googleClient.signIn(context)
+                        currentCoroutineContext().ensureActive()
+                        when (result) {
+                            is GoogleSignInResult.Success -> onGoogleLogin(result.idToken)
+                            is GoogleSignInResult.Failure -> googleError = result.reason.message
+                            GoogleSignInResult.Cancelled -> Unit
                         }
+                    } finally {
+                        googleSignInRunning = false
+                    }
                 }
             },
             enabled = !loading && GoogleCredentialClient.isConfigured,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("google_login"),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.onSurface,
                 contentColor = MaterialTheme.colorScheme.background,
@@ -159,7 +171,7 @@ fun LoginScreen(
         if (!GoogleCredentialClient.isConfigured) {
             Spacer(Modifier.height(8.dp))
             Text(
-                "개발 설정에 Google Web Client ID가 필요합니다.",
+                "Google 로그인을 사용할 수 없습니다. 이메일로 로그인해 주세요.",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -291,6 +303,7 @@ fun LoginScreen(
             }
             androidx.compose.material3.TextButton(
                 onClick = { signupMode = !signupMode },
+                enabled = !loading,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) { Text(if (signupMode) "이미 계정이 있어요 · 로그인" else "계정이 없어요 · 회원가입") }
         }
@@ -305,5 +318,6 @@ fun LoginScreen(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
     }
 }

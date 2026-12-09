@@ -15,7 +15,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -47,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -67,7 +67,8 @@ import com.example.myapplication.data.remote.LoungeMemberProfileDto
 import com.example.myapplication.music.MusicAppLauncher
 import com.example.myapplication.service.SharingForegroundService
 import com.example.myapplication.service.NowPlayingNotificationListenerService
-import com.example.myapplication.ui.components.MelodyBottomNavigationBar
+import com.example.myapplication.ui.components.AdaptiveAppLayout
+import com.example.myapplication.ui.components.BoundedContent
 import com.example.myapplication.ui.screens.ChatScreen
 import com.example.myapplication.ui.screens.BlockedUsersScreen
 import com.example.myapplication.ui.screens.BuildingLoungeMapScreen
@@ -84,7 +85,6 @@ import com.example.myapplication.ui.screens.ReportUserScreen
 import com.example.myapplication.ui.screens.SettingsScreen
 import com.example.myapplication.ui.screens.SocialConnectionsScreen
 import com.example.myapplication.ui.screens.UserDetailScreen
-import com.example.myapplication.ui.theme.Ink
 
 private object Route {
     const val MAIN = "main"
@@ -245,6 +245,7 @@ fun MelodyBubbleApp(
     }
 
     if (!state.isOnboardingComplete) {
+      BoundedContent(modifier = modifier.safeDrawingPadding()) { contentModifier ->
         OnboardingScreen(
             musicSearchState = musicSearchState,
             genreCatalogState = genreCatalogState,
@@ -253,8 +254,9 @@ fun MelodyBubbleApp(
             onClearMusicSearch = viewModel::clearMusicSearch,
             onPreviewMusic = { viewModel.playMusicPreview(it.title, it.artist, it.previewUrl, it.artworkUrl) },
             onComplete = viewModel::completeOnboarding,
-            modifier = modifier.safeDrawingPadding()
+            modifier = contentModifier
         )
+      }
         return
     }
 
@@ -269,28 +271,24 @@ fun MelodyBubbleApp(
         animationSpec = tween(durationMillis = 220),
         label = "preview content inset",
     )
-    Scaffold(
+    AdaptiveAppLayout(
         modifier = modifier.fillMaxSize(),
-        containerColor = Ink,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            if (!isChatScreen) {
-                MelodyBottomNavigationBar(
-                    selectedTab = state.selectedTab,
-                    unreadCount = state.unreadChatCount,
-                    onTabSelected = { tab ->
-                        viewModel.selectTab(tab)
-                        navController.popBackStack(Route.MAIN, inclusive = false)
-                    },
-                )
-            }
+        selectedTab = state.selectedTab,
+        unreadCount = state.unreadChatCount,
+        showNavigation = !isChatScreen,
+        onTabSelected = { tab ->
+            viewModel.selectTab(tab)
+            navController.popBackStack(Route.MAIN, inclusive = false)
         },
-    ) { appPadding ->
-      Box(modifier = Modifier.fillMaxSize().padding(appPadding)) {
+    ) {
+        val spatialScreen = currentBackStackEntry?.destination?.route == Route.MAIN &&
+            state.selectedTab in setOf(MainTab.HOME, MainTab.NEARBY, MainTab.LOUNGE)
         NavHost(
             navController = navController,
             startDestination = Route.MAIN,
             modifier = Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = if (spatialScreen) Dp.Infinity else 840.dp)
                 .fillMaxSize()
                 .padding(bottom = previewContentInset)
         ) {
@@ -562,10 +560,10 @@ fun MelodyBubbleApp(
                     openMusicOnDevice(previewPlaybackState.title, previewPlaybackState.artist)
                 },
                 modifier = Modifier
+                    .widthIn(max = 840.dp)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
-      }
     }
 }
 
