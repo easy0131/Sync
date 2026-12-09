@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.event.EventListener
+import org.springframework.dao.DataAccessException
 import org.springframework.messaging.Message
 import org.springframework.messaging.MessageChannel
 import org.springframework.messaging.MessagingException
@@ -91,7 +92,7 @@ class WebSocketConfig(
                         ?.takeIf { it.size == 2 && it[0].equals("Bearer", ignoreCase = true) }
                         ?.get(1)
                     val jwtSession = token?.let(jwtService::parseSession)
-                        ?.takeIf(realtimeSessions::isAllowed)
+                        ?.takeIf(::isSessionAllowed)
                         ?: throw MessagingException("Missing or invalid STOMP Authorization header")
                     val sessionId = accessor.sessionId ?: throw MessagingException("STOMP session required")
                     if (authenticatedSessions.putIfAbsent(sessionId, jwtSession) != null) {
@@ -109,7 +110,7 @@ class WebSocketConfig(
                     return message
                 }
                 val session = accessor.sessionId?.let(authenticatedSessions::get)
-                if (session == null || accessor.user?.name != session.userId.toString() || !realtimeSessions.isAllowed(session)) {
+                if (session == null || accessor.user?.name != session.userId.toString() || !isSessionAllowed(session)) {
                     throw MessagingException("Authenticated, unexpired STOMP session required")
                 }
                 val destination = accessor.destination
@@ -138,7 +139,13 @@ class WebSocketConfig(
                 if (SimpMessageHeaderAccessor.getMessageType(message.headers) != SimpMessageType.MESSAGE) return message
                 val session = SimpMessageHeaderAccessor.getSessionId(message.headers)
                     ?.let(authenticatedSessions::get) ?: return null
-                if (!realtimeSessions.isAllowed(session)) return null
+                val allowed = try {
+                    realtimeSessions.isAllowed(session)
+                } catch (_: DataAccessException) {
+                    // Do not deliver data when shared authorization state cannot be checked.
+                    false
+                }
+                if (!allowed) return null
                 val destination = SimpMessageHeaderAccessor.getDestination(message.headers)
                 if (destination?.startsWith("/topic/sub-lounges/") == true &&
                     !subLoungeTopics.canSubscribe(session.userId, destination)
@@ -153,6 +160,12 @@ class WebSocketConfig(
     @EventListener
     fun onSessionDisconnected(event: SessionDisconnectEvent) {
         authenticatedSessions.remove(event.sessionId)
+    }
+
+    private fun isSessionAllowed(session: JwtSession): Boolean = try {
+        realtimeSessions.isAllowed(session)
+    } catch (_: DataAccessException) {
+        throw MessagingException("Session verification temporarily unavailable")
     }
 
     private fun canSubscribe(userId: UUID, destination: String?): Boolean =

@@ -267,7 +267,7 @@ class AuthRefreshPostgresTest {
         @Bean fun transactionManager(dataSource: DriverManagerDataSource) = DataSourceTransactionManager(dataSource)
         @Bean fun jwt() = spy(JwtService("local-refresh-test-signing-key-at-least-32-bytes", 60))
         @Bean fun auth(jdbc: JdbcTemplate, jwt: JwtService) = AuthService(
-            jdbc, jwt, mock(GoogleTokenVerifier::class.java), RealtimeSessionPolicy(),
+            jdbc, jwt, mock(GoogleTokenVerifier::class.java), mock(RealtimeSessionPolicy::class.java),
         )
     }
 }

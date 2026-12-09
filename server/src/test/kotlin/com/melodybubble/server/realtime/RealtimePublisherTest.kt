@@ -98,7 +98,7 @@ class RealtimePublisherTest {
 
     @Test
     fun `rejects expired and explicitly revoked realtime sessions`() {
-        val policy = RealtimeSessionPolicy()
+        val policy = isolatedSessionPolicy()
         val now = Instant.now()
         val active = JwtSession(
             userId = UUID.randomUUID(),

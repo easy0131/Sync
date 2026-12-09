@@ -30,7 +30,7 @@ class GoogleAccountIsolationTest {
         check(call.method.name == "verify")
         googlePayload
     }
-    private val service = AuthService(accounts.jdbc, jwt, verifier, RealtimeSessionPolicy())
+    private val service = AuthService(accounts.jdbc, jwt, verifier, mock(RealtimeSessionPolicy::class.java))
 
     @Test
     fun `password signup cannot capture a later Google login with the same email`() {

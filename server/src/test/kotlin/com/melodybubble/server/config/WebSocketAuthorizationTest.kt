@@ -3,7 +3,7 @@ package com.melodybubble.server.config
 import com.melodybubble.server.auth.JwtService
 import com.melodybubble.server.auth.JwtSession
 import com.melodybubble.server.lounge.SubLoungeTopicAuthorizer
-import com.melodybubble.server.realtime.RealtimeSessionPolicy
+import com.melodybubble.server.realtime.isolatedSessionPolicy
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -37,7 +37,7 @@ import java.util.UUID
 
 class WebSocketAuthorizationTest {
     private val jwt = mock(JwtService::class.java)
-    private val sessions = RealtimeSessionPolicy()
+    private val sessions = isolatedSessionPolicy()
     private val loungeTopics = mock(SubLoungeTopicAuthorizer::class.java)
     private val config = WebSocketConfig(jwt, sessions, loungeTopics, false, "localhost", 61613, "guest", "guest", "/")
     private val channel = mock(MessageChannel::class.java)

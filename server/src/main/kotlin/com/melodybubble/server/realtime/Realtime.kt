@@ -1,6 +1,7 @@
 package com.melodybubble.server.realtime
 
 import com.melodybubble.server.auth.JwtSession
+import com.melodybubble.server.auth.AccessTokenRevocationStore
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.messaging.handler.annotation.MessageExceptionHandler
@@ -13,7 +14,6 @@ import org.springframework.web.bind.annotation.ControllerAdvice
 import org.springframework.web.server.ResponseStatusException
 import java.time.Instant
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Stable wire format used by every user-specific STOMP queue.
@@ -74,16 +74,12 @@ object RealtimeEventTypes {
 }
 
 @org.springframework.stereotype.Component
-class RealtimeSessionPolicy {
-    private val revokedTokens = ConcurrentHashMap<String, Instant>()
-
-    fun isAllowed(session: JwtSession, now: Instant = Instant.now()): Boolean {
-        revokedTokens.entries.removeIf { (_, expiresAt) -> !expiresAt.isAfter(now) }
-        return session.expiresAt.isAfter(now) && !revokedTokens.containsKey(session.tokenId)
-    }
+class RealtimeSessionPolicy(private val revocations: AccessTokenRevocationStore) {
+    fun isAllowed(session: JwtSession, now: Instant = Instant.now()): Boolean =
+        session.expiresAt.isAfter(now) && revocations.isAllowed(session)
 
     fun revoke(session: JwtSession) {
-        revokedTokens[session.tokenId] = session.expiresAt
+        revocations.revoke(session)
     }
 }
 

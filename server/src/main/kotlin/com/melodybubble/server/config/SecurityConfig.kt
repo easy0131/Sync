@@ -11,6 +11,7 @@ import jakarta.servlet.http.HttpServletResponse
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.dao.DataAccessException
 import org.springframework.http.HttpHeaders
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
@@ -81,7 +82,16 @@ private class BearerFilter(
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         val token = request.getHeader(HttpHeaders.AUTHORIZATION)?.removePrefix("Bearer ")
         if (!token.isNullOrBlank()) {
-            jwtService.parseSession(token)?.takeIf(realtimeSessions::isAllowed)?.let { session ->
+            val session = try {
+                jwtService.parseSession(token)?.takeIf(realtimeSessions::isAllowed)
+            } catch (_: DataAccessException) {
+                // A failed shared-state lookup must never authenticate the token.
+                response.status = HttpServletResponse.SC_SERVICE_UNAVAILABLE
+                response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store")
+                response.setHeader(HttpHeaders.RETRY_AFTER, "5")
+                return
+            }
+            session?.let {
                 SecurityContextHolder.getContext().authentication = UsernamePasswordAuthenticationToken(session.userId.toString(), null, emptyList())
             }
         }
