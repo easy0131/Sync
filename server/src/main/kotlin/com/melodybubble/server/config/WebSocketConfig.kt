@@ -3,13 +3,17 @@ package com.melodybubble.server.config
 import com.melodybubble.server.auth.JwtService
 import com.melodybubble.server.auth.JwtSession
 import com.melodybubble.server.lounge.SubLoungeTopicAuthorizer
+import com.melodybubble.server.realtime.RealtimeQueues
 import com.melodybubble.server.realtime.RealtimeSessionPolicy
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.event.EventListener
 import org.springframework.messaging.Message
 import org.springframework.messaging.MessageChannel
 import org.springframework.messaging.MessagingException
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor
+import org.springframework.messaging.simp.SimpMessageType
 import org.springframework.messaging.simp.config.ChannelRegistration
 import org.springframework.messaging.simp.config.MessageBrokerRegistry
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker
@@ -21,6 +25,8 @@ import org.springframework.messaging.simp.stomp.StompHeaderAccessor
 import org.springframework.messaging.support.MessageHeaderAccessor
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
+import org.springframework.web.socket.messaging.SessionDisconnectEvent
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 @Configuration
@@ -76,8 +82,9 @@ class WebSocketConfig(
         registration.interceptors(object : ChannelInterceptor {
             override fun preSend(message: Message<*>, channel: MessageChannel): Message<*> {
                 val accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor::class.java)
-                    ?: return message
-                if (StompCommand.CONNECT == accessor.command) {
+                    ?: throw MessagingException("STOMP headers required")
+                val command = accessor.command
+                if (command == StompCommand.CONNECT || command == StompCommand.STOMP) {
                     val authorization = accessor.getFirstNativeHeader("Authorization")
                         ?: accessor.getFirstNativeHeader("authorization")
                     val token = authorization?.trim()?.split(Regex("\\s+"), limit = 2)
@@ -86,32 +93,38 @@ class WebSocketConfig(
                     val jwtSession = token?.let(jwtService::parseSession)
                         ?.takeIf(realtimeSessions::isAllowed)
                         ?: throw MessagingException("Missing or invalid STOMP Authorization header")
+                    val sessionId = accessor.sessionId ?: throw MessagingException("STOMP session required")
+                    if (authenticatedSessions.putIfAbsent(sessionId, jwtSession) != null) {
+                        throw MessagingException("STOMP session is already authenticated")
+                    }
                     accessor.user = UsernamePasswordAuthenticationToken(
                         jwtSession.userId.toString(),
                         null,
                         emptyList(),
                     )
-                    accessor.sessionId?.let { authenticatedSessions[it] = jwtSession }
+                    return message
                 }
-                val command = accessor.command
                 if (command == StompCommand.DISCONNECT) {
                     accessor.sessionId?.let(authenticatedSessions::remove)
+                    return message
                 }
-                if (command == StompCommand.SEND || command == StompCommand.SUBSCRIBE) {
-                    val session = accessor.sessionId?.let(authenticatedSessions::get)
-                    if (accessor.user == null || session == null || !realtimeSessions.isAllowed(session)) {
-                        throw MessagingException("Authenticated, unexpired STOMP session required")
+                val session = accessor.sessionId?.let(authenticatedSessions::get)
+                if (session == null || accessor.user?.name != session.userId.toString() || !realtimeSessions.isAllowed(session)) {
+                    throw MessagingException("Authenticated, unexpired STOMP session required")
+                }
+                val destination = accessor.destination
+                when (command) {
+                    StompCommand.SEND -> if (destination == null || destination !in APPLICATION_DESTINATIONS) {
+                        throw MessagingException("Sending to this STOMP destination is forbidden")
                     }
-                }
-                if (command == StompCommand.SUBSCRIBE && accessor.destination?.let(::isInternalBrokerTopic) == true) {
-                    throw MessagingException("Subscription to internal broker destinations is forbidden")
-                }
-                if (command == StompCommand.SUBSCRIBE && accessor.destination?.startsWith("/topic/sub-lounges/") == true) {
-                    val session = accessor.sessionId?.let(authenticatedSessions::get)
-                        ?: throw MessagingException("Authenticated STOMP session required")
-                    if (!subLoungeTopics.canSubscribe(session.userId, requireNotNull(accessor.destination))) {
-                        throw MessagingException("Active sub lounge membership required")
+                    StompCommand.SUBSCRIBE -> if (!canSubscribe(session.userId, destination)) {
+                        throw MessagingException("Subscription to this STOMP destination is forbidden")
                     }
+                    StompCommand.UNSUBSCRIBE -> Unit
+                    null -> if (accessor.messageType != SimpMessageType.HEARTBEAT) {
+                        throw MessagingException("Unsupported STOMP message")
+                    }
+                    else -> throw MessagingException("Unsupported STOMP command")
                 }
                 return message
             }
@@ -121,11 +134,12 @@ class WebSocketConfig(
     override fun configureClientOutboundChannel(registration: ChannelRegistration) {
         registration.interceptors(object : ChannelInterceptor {
             override fun preSend(message: Message<*>, channel: MessageChannel): Message<*>? {
-                val accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor::class.java)
-                    ?: return message
-                val session = accessor.sessionId?.let(authenticatedSessions::get) ?: return message
+                // The simple broker emits SIMP headers; checking only STOMP accessors skips these messages.
+                if (SimpMessageHeaderAccessor.getMessageType(message.headers) != SimpMessageType.MESSAGE) return message
+                val session = SimpMessageHeaderAccessor.getSessionId(message.headers)
+                    ?.let(authenticatedSessions::get) ?: return null
                 if (!realtimeSessions.isAllowed(session)) return null
-                val destination = accessor.destination
+                val destination = SimpMessageHeaderAccessor.getDestination(message.headers)
                 if (destination?.startsWith("/topic/sub-lounges/") == true &&
                     !subLoungeTopics.canSubscribe(session.userId, destination)
                 ) {
@@ -136,9 +150,23 @@ class WebSocketConfig(
         })
     }
 
-    private fun isInternalBrokerTopic(destination: String): Boolean =
-        destination == "/topic/unresolved-user" ||
-            destination.startsWith("/topic/unresolved-user/") ||
-            destination == "/topic/simp-user-registry" ||
-            destination.startsWith("/topic/simp-user-registry/")
+    @EventListener
+    fun onSessionDisconnected(event: SessionDisconnectEvent) {
+        authenticatedSessions.remove(event.sessionId)
+    }
+
+    private fun canSubscribe(userId: UUID, destination: String?): Boolean =
+        destination != null && (destination in SUBSCRIPTION_DESTINATIONS ||
+            (SUB_LOUNGE_TOPIC.matches(destination) && subLoungeTopics.canSubscribe(userId, destination)))
+
+    companion object {
+        // Exact paths prevent wildcard subscriptions and access to resolved queues belonging to other users.
+        private val SUBSCRIPTION_DESTINATIONS = setOf(
+            "/user${RealtimeQueues.CHAT}", "/user${RealtimeQueues.REACTIONS}", "/user${RealtimeQueues.NEARBY}",
+            "/user${RealtimeQueues.NOTIFICATIONS}", "/user${RealtimeQueues.ERRORS}", "/user${RealtimeQueues.ACK}",
+            "/topic/location-lounges",
+        )
+        private val APPLICATION_DESTINATIONS = setOf("/app/location/update", "/app/building-lounge/sub-listening")
+        private val SUB_LOUNGE_TOPIC = Regex("/topic/sub-lounges/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+    }
 }
