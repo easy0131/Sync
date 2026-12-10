@@ -25,6 +25,7 @@ import com.example.myapplication.music.playback.SpotifyConnectActivity
 fun MusicServiceDialogs(player: MusicServicePlayer, showPicker: Boolean = false, dismissPicker: () -> Unit = {}) {
     val state by player.state.collectAsState()
     val choices by player.choices.collectAsState()
+    val youtubeChoices by player.youtubeChoices.collectAsState()
     val selected by player.service.collectAsState()
     val context = LocalContext.current
     if (showPicker || state.playbackAction == PlaybackAction.CHOOSE_APP) {
@@ -34,14 +35,12 @@ fun MusicServiceDialogs(player: MusicServicePlayer, showPicker: Boolean = false,
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("내 계정과 이용권으로 재생해요. 음악 앱이 소리를 재생하고 Sync에서 곡과 재생 상태를 확인할 수 있어요.")
-                    Text("YouTube Music은 실험 중이며, 현재 Sync에서 곡 변경 테스트를 통과하지 못했어요.")
+                    Text("YouTube Music은 처음 듣는 곡의 검색 결과를 확인한 뒤 Sync 화면에서 재생해요.")
                     MusicService.entries.forEach { service ->
                         val installed = player.isInstalled(service)
                         OutlinedButton(onClick = {
-                            val pending = state.takeIf { it.playbackAction == PlaybackAction.CHOOSE_APP }
-                            player.selectService(service)
+                            player.selectService(service, retryPending = true)
                             dismissPicker()
-                            pending?.let { player.play(it.title, it.artist, it.artworkUrl) }
                         }, enabled = installed, modifier = Modifier.fillMaxWidth()) {
                             Text(service.displayName + if (!installed) " · 설치 필요" else if (service == selected) " · 선택됨" else "")
                         }
@@ -53,6 +52,15 @@ fun MusicServiceDialogs(player: MusicServicePlayer, showPicker: Boolean = false,
             },
             confirmButton = { TextButton(onClick = { player.clearError(); dismissPicker() }) { Text("닫기") } },
         )
+    } else if (youtubeChoices.isNotEmpty()) {
+        AlertDialog(onDismissRequest = player::stop, title = { Text("YouTube Music에서 재생할 곡") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("원하는 음원을 선택해 주세요. 실제 재생된 제목과 아티스트도 확인해요.")
+                youtubeChoices.forEach { choice -> TextButton(onClick = { player.chooseYouTubeTrack(choice) }) {
+                    Text("${choice.title}\n${choice.channel}")
+                } }
+                Text("검색 결과: YouTube")
+            } }, confirmButton = { TextButton(onClick = player::stop) { Text("취소") } })
     } else if (choices.isNotEmpty()) {
         AlertDialog(onDismissRequest = player::stop, title = { Text("Spotify에서 재생할 곡 확인") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -78,6 +86,9 @@ fun MusicServiceDialogs(player: MusicServicePlayer, showPicker: Boolean = false,
                         else -> Unit
                     }
                     TextButton(onClick = player::retry) { Text("다시 재생") }
+                    if (selected == MusicService.YOUTUBE_MUSIC) {
+                        TextButton(onClick = player::forgetYouTubeChoice) { Text("다른 검색 결과 선택") }
+                    }
                 }
             }, dismissButton = { TextButton(onClick = player::clearError) { Text("닫기") } })
     }

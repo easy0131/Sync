@@ -61,6 +61,7 @@ android {
         )
         manifestPlaceholders["GOOGLE_MAPS_API_KEY"] = configuredValue("GOOGLE_MAPS_API_KEY")
         buildConfigField("String", "SPOTIFY_CLIENT_ID", quotedBuildConfig(configuredValue("SPOTIFY_CLIENT_ID")))
+        buildConfigField("String", "YOUTUBE_DATA_API_KEY", quotedBuildConfig(configuredValue("YOUTUBE_DATA_API_KEY")))
     }
 
     buildTypes {

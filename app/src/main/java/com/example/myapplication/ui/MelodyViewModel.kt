@@ -727,7 +727,7 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
             followedNearbyTrackKey = resolvedTrackKey
         }
         // iTunes remains a catalog source. Playback belongs to the user's selected music app.
-        musicServicePlayer.play(resolvedTitle, resolvedArtist, resolvedArtworkUrl)
+        musicServicePlayer.play(resolvedTitle, resolvedArtist, resolvedArtworkUrl, latestTrack?.externalUrl)
     }
 
     fun stopMusicPreview() {

@@ -1,6 +1,7 @@
 package com.example.myapplication.music.playback
 
 import android.app.Application
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.os.Looper
@@ -25,6 +26,7 @@ class MusicServicePlayerTest {
     private lateinit var player: MusicServicePlayer
     private val backends = mutableListOf<Pair<MusicService, FakeBackend>>()
     private var search: suspend (PlaybackRequest) -> List<SpotifyTrackChoice> = { emptyList() }
+    private var youtubeSearch: suspend (PlaybackRequest) -> List<YouTubeTrackChoice> = { emptyList() }
 
     @Before fun setUp() {
         val app = RuntimeEnvironment.getApplication()
@@ -34,7 +36,8 @@ class MusicServicePlayerTest {
                 applicationInfo = ApplicationInfo().apply { packageName = service.packageName; enabled = true }
             })
         }
-        player = MusicServicePlayer(app, { service -> FakeBackend().also { backends += service to it } }, { search(it) })
+        app.getSharedPreferences("music-service-playback", Context.MODE_PRIVATE).edit().clear().commit()
+        player = MusicServicePlayer(app, { service -> FakeBackend().also { backends += service to it } }, { search(it) }, { youtubeSearch(it) })
     }
     @After fun tearDown() { player.release(); idle() }
     private fun idle() { shadowOf(Looper.getMainLooper()).idle() }
@@ -114,11 +117,88 @@ class MusicServicePlayerTest {
         assertEquals(0, backend.pauses)
     }
 
+    @Test fun transientEmptyMetadataDoesNotDetachConfirmedTrack() {
+        start()
+        val backend = backends.single().second
+        backend.update(song())
+        backend.update(PlaybackSnapshot("", "", true, false))
+        assertTrue(player.state.value.isPlaying)
+        assertFalse(backend.closed)
+        backend.update(song(playing = false))
+        assertTrue(player.state.value.isPaused)
+        backend.update(song("다른 곡"))
+        assertTrue(backend.closed)
+    }
+
+    @Test fun youtubeSearchRequiresChoiceAndCachesOnlyConfirmedPlayback() {
+        var searches = 0
+        val choice = YouTubeTrackChoice("https://music.youtube.com/watch?v=abcdefghijk", "밤편지", "IU")
+        youtubeSearch = { searches++; listOf(choice) }
+        start(MusicService.YOUTUBE_MUSIC)
+        assertTrue(backends.isEmpty())
+        assertEquals(listOf(choice), player.youtubeChoices.value)
+        player.chooseYouTubeTrack(choice); idle()
+        val first = backends.last().second
+        assertEquals(choice.url, first.uri)
+        first.update(song("다른 곡"))
+        assertFalse(player.state.value.isPlaying)
+        player.retry(); idle()
+        assertEquals(2, searches)
+        player.chooseYouTubeTrack(choice); idle()
+        backends.last().second.update(song())
+        assertTrue(player.state.value.isPlaying)
+        player.stop()
+        player.play("밤편지", "아이유"); idle()
+        assertEquals(2, searches)
+        assertEquals(choice.url, backends.last().second.uri)
+        player.forgetYouTubeChoice(); idle()
+        assertEquals(3, searches)
+        assertEquals(listOf(choice), player.youtubeChoices.value)
+    }
+
+    @Test fun youtubeDirectLinkUsesUriWithoutCatalogSearchAndCanBeRetried() {
+        youtubeSearch = { fail("Direct track URL must not invoke search"); emptyList() }
+        player.selectService(MusicService.YOUTUBE_MUSIC)
+        player.play("밤편지", "아이유", externalUrl = "https://youtu.be/abcdefghijk?si=ignored"); idle()
+        assertEquals("https://music.youtube.com/watch?v=abcdefghijk", backends.single().second.uri)
+        player.retry(); idle()
+        assertEquals("https://music.youtube.com/watch?v=abcdefghijk", backends.last().second.uri)
+        assertEquals(MusicService.YOUTUBE_MUSIC, backends.last().first)
+    }
+
+    @Test fun firstProviderSelectionKeepsPendingYoutubeLink() {
+        youtubeSearch = { fail("Choosing a provider must retain the direct track URL"); emptyList() }
+        player.play("밤편지", "아이유", externalUrl = "https://youtu.be/abcdefghijk"); idle()
+        assertEquals(PlaybackAction.CHOOSE_APP, player.state.value.playbackAction)
+        assertTrue(backends.isEmpty())
+        player.selectService(MusicService.YOUTUBE_MUSIC, retryPending = true); idle()
+        assertEquals("https://music.youtube.com/watch?v=abcdefghijk", backends.single().second.uri)
+        backends.single().second.update(song())
+        assertTrue(player.state.value.isPlaying)
+    }
+
+    @Test fun backgroundCancelsYoutubeLookupAndDismissesPendingChoices() {
+        val pending = CompletableDeferred<List<YouTubeTrackChoice>>()
+        val choice = YouTubeTrackChoice("https://music.youtube.com/watch?v=abcdefghijk", "밤편지", "IU")
+        youtubeSearch = { pending.await() }
+        start(MusicService.YOUTUBE_MUSIC)
+        player.onBackground()
+        pending.complete(listOf(choice)); idle()
+        assertTrue(backends.isEmpty())
+        assertTrue(player.youtubeChoices.value.isEmpty())
+        youtubeSearch = { listOf(choice) }
+        start(MusicService.YOUTUBE_MUSIC)
+        player.onBackground()
+        player.chooseYouTubeTrack(choice); idle()
+        assertTrue(backends.isEmpty())
+        assertTrue(player.youtubeChoices.value.isEmpty())
+    }
+
     private class FakeBackend : PlaybackBackend {
         lateinit var update: (PlaybackSnapshot) -> Unit
         var pauses = 0; var resumes = 0; var closed = false; var uri: String? = null
-        override suspend fun start(request: PlaybackRequest, spotifyUri: String?, update: (PlaybackSnapshot) -> Unit, failure: () -> Unit) {
-            this.update = update; uri = spotifyUri
+        override suspend fun start(request: PlaybackRequest, playbackUri: String?, update: (PlaybackSnapshot) -> Unit, failure: () -> Unit) {
+            this.update = update; uri = playbackUri
         }
         override fun pause() { pauses++ }
         override fun resume() { resumes++ }

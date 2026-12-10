@@ -45,6 +45,7 @@ class MusicPlaybackTestActivity : ComponentActivity() {
             var picker by remember { mutableStateOf(false) }
             var title by rememberSaveable { mutableStateOf("밤편지") }
             var artist by rememberSaveable { mutableStateOf("아이유") }
+            var youtubeLink by rememberSaveable { mutableStateOf("") }
             MelodyBubbleTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -54,8 +55,11 @@ class MusicPlaybackTestActivity : ComponentActivity() {
                         OutlinedButton(onClick = { picker = true }) { Text("음악 앱: ${service?.displayName ?: "선택하기"}") }
                         OutlinedTextField(title, { title = it }, label = { Text("곡 제목") })
                         OutlinedTextField(artist, { artist = it }, label = { Text("아티스트") })
-                        Button(onClick = { player.play(title, artist) }) { Text("이 곡 듣기") }
-                        OutlinedButton(onClick = { title = "Dynamite"; artist = "BTS" }) { Text("다른 곡 입력: Dynamite") }
+                        if (service == MusicService.YOUTUBE_MUSIC) {
+                            OutlinedTextField(youtubeLink, { youtubeLink = it }, label = { Text("YouTube 곡 링크 (테스트용, 선택)") })
+                        }
+                        Button(onClick = { player.play(title, artist, externalUrl = youtubeLink.takeIf { service == MusicService.YOUTUBE_MUSIC }) }) { Text("이 곡 듣기") }
+                        OutlinedButton(onClick = { title = "Dynamite"; artist = "BTS"; youtubeLink = "" }) { Text("다른 곡 입력: Dynamite") }
                         if (state.isLoading || state.isPlaying || state.isPaused) {
                             PreviewNowPlayingBar(state, player::togglePauseResume, player::stop, player::openSelectedApp)
                         }

@@ -8,6 +8,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.net.Uri
 import com.example.myapplication.BuildConfig
 import com.example.myapplication.service.NowPlayingNotificationListenerService
 import com.spotify.android.appremote.api.ConnectionParams
@@ -27,7 +28,7 @@ internal data class PlaybackSnapshot(
 )
 
 internal interface PlaybackBackend {
-    suspend fun start(request: PlaybackRequest, spotifyUri: String?, update: (PlaybackSnapshot) -> Unit, failure: () -> Unit)
+    suspend fun start(request: PlaybackRequest, playbackUri: String?, update: (PlaybackSnapshot) -> Unit, failure: () -> Unit)
     fun pause()
     fun resume()
     /** Unsubscribe only. Closing Sync must not stop independently owned music. */
@@ -40,17 +41,23 @@ internal class SessionPlaybackBackend(private val context: Context, private val 
     private val handler = Handler(Looper.getMainLooper())
     private var polling: Runnable? = null
 
-    override suspend fun start(request: PlaybackRequest, spotifyUri: String?, update: (PlaybackSnapshot) -> Unit, failure: () -> Unit) {
+    override suspend fun start(request: PlaybackRequest, playbackUri: String?, update: (PlaybackSnapshot) -> Unit, failure: () -> Unit) {
+        val youtubeUrl = if (service == MusicService.YOUTUBE_MUSIC) {
+            YouTubeMusicLink.canonicalize(playbackUri)
+                ?: throw PlaybackFailure(PlaybackAction.RETRY, "YouTube Music 곡 링크를 확인해 주세요.")
+        } else null
         if (!NowPlayingNotificationListenerService.isEnabled(context))
             throw PlaybackFailure(PlaybackAction.NOTIFICATION_ACCESS, "음악 앱을 제어하려면 Sync의 알림 접근을 허용해 주세요.")
-        val sessions = try {
-            context.getSystemService(MediaSessionManager::class.java).getActiveSessions(
-                ComponentName(context, NowPlayingNotificationListenerService::class.java))
-        } catch (_: SecurityException) {
-            throw PlaybackFailure(PlaybackAction.NOTIFICATION_ACCESS, "Sync의 알림 접근 권한을 확인해 주세요.")
+        val manager = context.getSystemService(MediaSessionManager::class.java)
+        val component = ComponentName(context, NowPlayingNotificationListenerService::class.java)
+        fun activeController(): MediaController? {
+            val sessions = try { manager.getActiveSessions(component) } catch (_: SecurityException) {
+                throw PlaybackFailure(PlaybackAction.NOTIFICATION_ACCESS, "Sync의 알림 접근 권한을 확인해 주세요.")
+            }
+            return sessions.filter { it.packageName == service.packageName }
+                .maxByOrNull { if (it.playbackState?.state == PlaybackState.STATE_PLAYING) 1 else 0 }
         }
-        val selected = sessions.filter { it.packageName == service.packageName }
-            .maxByOrNull { if (it.playbackState?.state == PlaybackState.STATE_PLAYING) 1 else 0 }
+        val selected = activeController()
             ?: throw PlaybackFailure(PlaybackAction.OPEN_APP, "${service.displayName}에서 로그인하고 곡을 한 번 재생한 뒤 돌아와 주세요.")
         controller = selected
         fun refresh() {
@@ -71,7 +78,9 @@ internal class SessionPlaybackBackend(private val context: Context, private val 
             override fun onSessionDestroyed() = failure()
         }.also { selected.registerCallback(it, handler) }
         // Do not request audio focus: the selected music app owns the audio output.
-        selected.transportControls.playFromSearch("${request.artist} ${request.title}", null)
+        if (youtubeUrl != null) {
+            selected.transportControls.playFromUri(Uri.parse(youtubeUrl), null)
+        } else selected.transportControls.playFromSearch("${request.artist} ${request.title}", null)
         polling = object : Runnable {
             override fun run() {
                 runCatching { refresh() }.onFailure { failure() }
@@ -95,8 +104,8 @@ internal class SpotifyPlaybackBackend(private val context: Context) : PlaybackBa
     private val handler = Handler(Looper.getMainLooper())
     private var polling: Runnable? = null
 
-    override suspend fun start(request: PlaybackRequest, spotifyUri: String?, update: (PlaybackSnapshot) -> Unit, failure: () -> Unit) {
-        checkNotNull(spotifyUri)
+    override suspend fun start(request: PlaybackRequest, playbackUri: String?, update: (PlaybackSnapshot) -> Unit, failure: () -> Unit) {
+        checkNotNull(playbackUri)
         this.failure = failure
         val connected = suspendCancellableCoroutine<SpotifyAppRemote> { continuation ->
             val params = ConnectionParams.Builder(BuildConfig.SPOTIFY_CLIENT_ID)
@@ -126,7 +135,7 @@ internal class SpotifyPlaybackBackend(private val context: Context) : PlaybackBa
             events.setEventCallback(::emitState)
             events.setErrorCallback { if (remote === connected) failure() }
         }
-        connected.playerApi.play(spotifyUri).awaitResult()
+        connected.playerApi.play(playbackUri).awaitResult()
         polling = object : Runnable {
             override fun run() {
                 if (remote !== connected) return

@@ -10,7 +10,7 @@ enum class MusicService(val displayName: String, val packageName: String) {
     YOUTUBE_MUSIC("YouTube Music", "com.google.android.apps.youtube.music");
 }
 
-data class PlaybackRequest(val title: String, val artist: String, val artworkUrl: String? = null)
+data class PlaybackRequest(val title: String, val artist: String, val artworkUrl: String? = null, val externalUrl: String? = null)
 data class SpotifyTrackChoice(val uri: String, val title: String, val artist: String, val album: String = "")
 enum class PlaybackAction { CHOOSE_APP, NOTIFICATION_ACCESS, CONNECT_SPOTIFY, OPEN_APP, RETRY }
 

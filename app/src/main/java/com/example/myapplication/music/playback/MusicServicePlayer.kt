@@ -14,17 +14,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import java.security.MessageDigest
 
 /** One requested song, one explicitly selected provider. All entry points share this player. */
 class MusicServicePlayer internal constructor(
     context: Context,
     private val backendFactory: (MusicService) -> PlaybackBackend,
     private val searchSpotify: suspend (PlaybackRequest) -> List<SpotifyTrackChoice>,
+    private val searchYouTube: suspend (PlaybackRequest) -> List<YouTubeTrackChoice> = { emptyList() },
 ) {
     constructor(context: Context) : this(context, { service ->
         if (service == MusicService.SPOTIFY) SpotifyPlaybackBackend(context.applicationContext)
         else SessionPlaybackBackend(context.applicationContext, service)
-    }, { SpotifyAccount.get(context).search(it) })
+    }, { SpotifyAccount.get(context).search(it) }, YouTubeMusicCatalog(context.applicationContext)::search)
     private val context = context.applicationContext
     private val preferences = context.getSharedPreferences("music-service-playback", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -33,6 +35,7 @@ class MusicServicePlayer internal constructor(
     private val mutableService = MutableStateFlow(MusicService.entries.firstOrNull { it.name == preferences.getString("service", null) })
     val service = mutableService.asStateFlow()
     val choices = MutableStateFlow<List<SpotifyTrackChoice>>(emptyList())
+    val youtubeChoices = MutableStateFlow<List<YouTubeTrackChoice>>(emptyList())
     private var request: PlaybackRequest? = null
     private var backend: PlaybackBackend? = null
     private var job: Job? = null
@@ -45,14 +48,16 @@ class MusicServicePlayer internal constructor(
         context.packageManager.getApplicationInfo(service.packageName, 0).enabled
     }.getOrDefault(false)
 
-    fun selectService(value: MusicService) {
+    fun selectService(value: MusicService, retryPending: Boolean = false) {
+        val pending = request.takeIf { retryPending && state.value.playbackAction == PlaybackAction.CHOOSE_APP }
         stop()
         mutableService.value = value
         preferences.edit().putString("service", value.name).apply()
+        pending?.let { play(it.title, it.artist, it.artworkUrl, it.externalUrl) }
     }
 
-    fun play(title: String, artist: String, artworkUrl: String? = null) {
-        val next = PlaybackRequest(title.trim(), artist.trim(), artworkUrl)
+    fun play(title: String, artist: String, artworkUrl: String? = null, externalUrl: String? = null) {
+        val next = PlaybackRequest(title.trim(), artist.trim(), artworkUrl, externalUrl)
         stop()
         request = next
         if (next.title.isBlank() || next.artist.isBlank()) {
@@ -67,7 +72,18 @@ class MusicServicePlayer internal constructor(
         val id = generation
         job = scope.launch {
             try {
-                if (selected == MusicService.SPOTIFY) {
+                if (selected == MusicService.YOUTUBE_MUSIC) {
+                    chosenUri = YouTubeMusicLink.canonicalize(next.externalUrl) ?: cachedYouTubeLink(next)
+                    if (chosenUri == null) {
+                        val results = searchYouTube(next).filter { YouTubeMusicLink.canonicalize(it.url) != null }
+                        if (id != generation) return@launch
+                        if (results.isEmpty()) throw PlaybackFailure(PlaybackAction.RETRY, "YouTube에서 이 곡을 찾지 못했어요.")
+                        // Search results include covers and music videos. Never auto-play a guessed result.
+                        youtubeChoices.value = results
+                        mutableState.value = mutableState.value.copy(isLoading = false)
+                        return@launch
+                    }
+                } else if (selected == MusicService.SPOTIFY) {
                     val results = searchSpotify(next)
                     if (id != generation) return@launch
                     val exact = results.filter { TrackIdentity.matches(next, it.title, it.artist) }
@@ -83,6 +99,20 @@ class MusicServicePlayer internal constructor(
                 }
                 startBackend(next, selected, id)
             } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { if (id == generation) handleFailure(error) }
+        }
+    }
+
+    fun chooseYouTubeTrack(choice: YouTubeTrackChoice) {
+        if (choice !in youtubeChoices.value || service.value != MusicService.YOUTUBE_MUSIC) return
+        val next = request ?: return
+        chosenUri = YouTubeMusicLink.canonicalize(choice.url) ?: return
+        youtubeChoices.value = emptyList()
+        mutableState.value = mutableState.value.copy(isLoading = true)
+        val id = generation
+        job = scope.launch {
+            try { startBackend(next, MusicService.YOUTUBE_MUSIC, id) }
+            catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { if (id == generation) handleFailure(error) }
         }
     }
@@ -115,6 +145,8 @@ class MusicServicePlayer internal constructor(
         withTimeout(22_000) {
             target.start(next, chosenUri, update = { snapshot ->
                 if (id != generation) return@start
+                // Providers can temporarily clear metadata while loading the requested URI.
+                if (snapshot.title.isBlank() || snapshot.artist.isBlank()) return@start
                 val matches = if (selected == MusicService.SPOTIFY) snapshot.uri == chosenUri
                     else TrackIdentity.matches(next, snapshot.title, snapshot.artist)
                 if (!matches) {
@@ -136,6 +168,12 @@ class MusicServicePlayer internal constructor(
                 // A paused snapshot can be the previous session state before the search is handled.
                 if (!confirmed && !snapshot.playing) return@start
                 if (!snapshot.playing && !snapshot.paused) return@start
+                if (!confirmed && selected == MusicService.YOUTUBE_MUSIC) {
+                    // Cache only after matching metadata and actual playing state, never a search guess.
+                    val key = youtubeCacheKey(next)
+                    preferences.edit().putString(key, chosenUri)
+                        .putLong("$key:expires", System.currentTimeMillis() + 7 * 24 * 60 * 60 * 1000L).apply()
+                }
                 confirmed = true
                 timeout?.cancel()
                 mutableState.value = PreviewPlaybackState(title = snapshot.title, artist = snapshot.artist,
@@ -161,7 +199,25 @@ class MusicServicePlayer internal constructor(
             artworkUrl = request?.artworkUrl, providerName = service.value?.displayName,
             errorMessage = message, playbackAction = action)
     }
-    fun retry() { request?.let { play(it.title, it.artist, it.artworkUrl) } }
+    fun retry() { request?.let { play(it.title, it.artist, it.artworkUrl, it.externalUrl) } }
+    fun forgetYouTubeChoice() {
+        val previous = request ?: return
+        val key = youtubeCacheKey(previous)
+        preferences.edit().remove(key).remove("$key:expires").apply()
+        play(previous.title, previous.artist, previous.artworkUrl)
+    }
+    private fun youtubeCacheKey(request: PlaybackRequest): String {
+        val identity = "${request.title}\u0000${request.artist}".toByteArray(Charsets.UTF_8)
+        return "youtube:" + MessageDigest.getInstance("SHA-256").digest(identity).joinToString("") { "%02x".format(it) }
+    }
+    private fun cachedYouTubeLink(request: PlaybackRequest): String? {
+        val key = youtubeCacheKey(request)
+        if (preferences.getLong("$key:expires", 0) <= System.currentTimeMillis()) {
+            preferences.edit().remove(key).remove("$key:expires").apply()
+            return null
+        }
+        return YouTubeMusicLink.canonicalize(preferences.getString(key, null))
+    }
     fun clearError() { mutableState.value = mutableState.value.copy(errorMessage = null, playbackAction = null) }
     fun disconnectSpotify() {
         stop()
@@ -184,10 +240,10 @@ class MusicServicePlayer internal constructor(
         job?.cancel(); job = null; timeout?.cancel(); timeout = null
         if (confirmed) runCatching { backend?.pause() }
         backend?.close(); backend = null; confirmed = false; chosenUri = null
-        choices.value = emptyList(); request = null
+        choices.value = emptyList(); youtubeChoices.value = emptyList(); request = null
         mutableState.value = PreviewPlaybackState()
     }
     /** No delayed search may start a new song after the user leaves Sync. */
-    fun onBackground() { if (state.value.isLoading || choices.value.isNotEmpty()) stop() }
+    fun onBackground() { if (state.value.isLoading || choices.value.isNotEmpty() || youtubeChoices.value.isNotEmpty()) stop() }
     fun release() { stop(); scope.cancel() }
 }
