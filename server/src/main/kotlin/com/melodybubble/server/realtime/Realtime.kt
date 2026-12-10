@@ -40,35 +40,15 @@ object RealtimeQueues {
 }
 
 object RealtimeEventTypes {
-    const val LOUNGE_CREATED = "LOUNGE_CREATED"
-    const val LOUNGE_RADIUS_CHANGED = "LOUNGE_RADIUS_CHANGED"
-    const val LOUNGE_USER_COUNT_CHANGED = "LOUNGE_USER_COUNT_CHANGED"
-    const val USER_ENTERED_LOUNGE = "USER_ENTERED_LOUNGE"
-    const val USER_LEFT_LOUNGE = "USER_LEFT_LOUNGE"
-    const val LOUNGE_MERGED = "LOUNGE_MERGED"
-    const val LOUNGE_DELETED = "LOUNGE_DELETED"
-    const val CHAT_ROOM_MOVED = "CHAT_ROOM_MOVED"
-    const val CHAT_ROOM_DELETED = "CHAT_ROOM_DELETED"
     const val CHAT_ROOM_CREATED = "CHAT_ROOM_CREATED"
     const val CHAT_MESSAGE_CREATED = "CHAT_MESSAGE_CREATED"
     const val CHAT_MESSAGE_READ = "CHAT_MESSAGE_READ"
     const val CHAT_ROOM_UPDATED = "CHAT_ROOM_UPDATED"
-    const val CHAT_ROOM_MEMBER_JOINED = "CHAT_ROOM_MEMBER_JOINED"
-    const val CHAT_ROOM_MEMBER_LEFT = "CHAT_ROOM_MEMBER_LEFT"
     const val NEARBY_REACTION_CREATED = "NEARBY_REACTION_CREATED"
     const val NEARBY_SNAPSHOT = "NEARBY_SNAPSHOT"
     const val NEARBY_MUSIC_UPDATED = "NEARBY_MUSIC_UPDATED"
     const val POPULAR_TRACKS_UPDATED = "POPULAR_TRACKS_UPDATED"
     const val NOTIFICATION_CREATED = "NOTIFICATION_CREATED"
-    const val SUB_LOUNGE_STATE_UPDATED = "SUB_LOUNGE_STATE_UPDATED"
-    const val SUB_LOUNGE_MEMBER_JOINED = "SUB_LOUNGE_MEMBER_JOINED"
-    const val SUB_LOUNGE_MEMBER_LEFT = "SUB_LOUNGE_MEMBER_LEFT"
-    const val SUB_LOUNGE_DELETED = "SUB_LOUNGE_DELETED"
-    const val LISTENING_STATUS_UPDATED = "LISTENING_STATUS_UPDATED"
-    const val RECOMMENDATION_CARD_CREATED = "RECOMMENDATION_CARD_CREATED"
-    const val RECOMMENDATION_CARD_REACTED = "RECOMMENDATION_CARD_REACTED"
-    const val RECOMMENDATION_CARD_DELETED = "RECOMMENDATION_CARD_DELETED"
-    const val LOUNGE_POLL_UPDATED = "LOUNGE_POLL_UPDATED"
     const val ACK = "ACK"
     const val ERROR = "ERROR"
 }
@@ -115,20 +95,6 @@ class RealtimePublisher(private val messaging: SimpMessagingTemplate) {
         }
     }
 
-    fun <T : Any> toTopicAfterCommit(destination: String, type: String, payload: T) {
-        val envelope = RealtimeEnvelope(type = type, payload = payload)
-        afterCommit {
-            runCatching { messaging.convertAndSend(destination, envelope) }
-                .onFailure { error ->
-                    logger.warn(
-                        "Realtime topic delivery failed after commit: destination={}, type={}",
-                        destination,
-                        type,
-                        error,
-                    )
-                }
-        }
-    }
 
     private fun afterCommit(action: () -> Unit) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {

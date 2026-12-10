@@ -310,7 +310,7 @@ class TasteMatchService(private val jdbc: JdbcTemplate) {
         .filter(String::isNotBlank)
 
     private companion object {
-        val EXPOSURE_CONTEXTS = setOf("NEARBY", "PROFILE", "LOUNGE")
+        val EXPOSURE_CONTEXTS = setOf("NEARBY", "PROFILE")
         const val MATCH_CACHE_TTL_NANOS = 5_000_000_000L
     }
 }

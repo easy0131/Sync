@@ -27,8 +27,6 @@ object MelodyApiContract {
         const val NEARBY_REACTION = "/api/v1/nearby/{nearbyHandle}/reactions"
         const val RECEIVED_NEARBY_REACTIONS = "/api/v1/nearby/reactions"
         const val POPULAR_TRACKS = "/api/v1/nearby/popular-tracks"
-        const val BUILDING_LOUNGES = "/api/v1/building-lounges/nearby"
-        const val SUB_LOUNGE = "/api/v1/building-lounges/sub-lounges/{subLoungeId}"
         const val CHAT_ROOMS = "/api/v1/chat/rooms"
         const val CHAT_HISTORY = "/api/v1/chat/rooms/{roomId}/messages"
         const val CHAT_READ = "/api/v1/chat/rooms/{roomId}/read"
@@ -44,11 +42,6 @@ object MelodyApiContract {
         const val REACTION = "/app/reaction/send"
         const val CHAT = "/app/chat/send"
         const val CHAT_READ = "/app/chat/read"
-        const val ROOM_JOIN = "/app/room/join"
-        const val ROOM_LEAVE = "/app/room/leave"
-        const val ROOM_CARD = "/app/room/card"
-        const val ROOM_REACTION = "/app/room/reaction"
-        const val ROOM_VOTE = "/app/room/vote"
     }
 
     object Subscribe {
@@ -59,9 +52,6 @@ object MelodyApiContract {
         const val ACK = "/user/queue/ack"
         const val ERRORS = "/user/queue/errors"
 
-        fun roomState(roomId: String) = "/topic/room/$roomId/state"
-        fun roomCards(roomId: String) = "/topic/room/$roomId/cards"
-        fun roomVotes(roomId: String) = "/topic/room/$roomId/votes"
     }
 
     object EventType {
@@ -73,13 +63,6 @@ object MelodyApiContract {
         const val NEARBY_MUSIC_UPDATED = "NEARBY_MUSIC_UPDATED"
         const val POPULAR_TRACKS_UPDATED = "POPULAR_TRACKS_UPDATED"
         const val NOTIFICATION_CREATED = "NOTIFICATION_CREATED"
-        const val SUB_LOUNGE_STATE_UPDATED = "SUB_LOUNGE_STATE_UPDATED"
-        const val SUB_LOUNGE_MEMBER_JOINED = "SUB_LOUNGE_MEMBER_JOINED"
-        const val SUB_LOUNGE_MEMBER_LEFT = "SUB_LOUNGE_MEMBER_LEFT"
-        const val LISTENING_STATUS_UPDATED = "LISTENING_STATUS_UPDATED"
-        const val RECOMMENDATION_CARD_CREATED = "RECOMMENDATION_CARD_CREATED"
-        const val RECOMMENDATION_CARD_REACTED = "RECOMMENDATION_CARD_REACTED"
-        const val LOUNGE_POLL_UPDATED = "LOUNGE_POLL_UPDATED"
     }
 }
 

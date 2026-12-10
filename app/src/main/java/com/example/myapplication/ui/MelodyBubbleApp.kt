@@ -17,22 +17,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -47,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.clickable
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -63,15 +52,12 @@ import com.example.myapplication.core.model.MelodyUiState
 import com.example.myapplication.core.model.PreviewPlaybackState
 import com.example.myapplication.core.model.SharingState
 import com.example.myapplication.core.model.Track
-import com.example.myapplication.data.remote.LoungeMemberProfileDto
 import com.example.myapplication.music.MusicAppLauncher
 import com.example.myapplication.service.SharingForegroundService
 import com.example.myapplication.service.NowPlayingNotificationListenerService
 import com.example.myapplication.ui.components.MelodyBottomNavigationBar
 import com.example.myapplication.ui.screens.ChatScreen
 import com.example.myapplication.ui.screens.BlockedUsersScreen
-import com.example.myapplication.ui.screens.BuildingLoungeMapScreen
-import com.example.myapplication.ui.screens.LoungeMembersScreen
 import com.example.myapplication.ui.screens.HomeScreen
 import com.example.myapplication.ui.screens.InboxScreen
 import com.example.myapplication.ui.screens.LoginScreen
@@ -97,24 +83,11 @@ private object Route {
     const val FOLLOWING = "social-connections/following"
     const val FOLLOWERS = "social-connections/followers"
     const val PUBLIC_PROFILE = "profile/{profileHandle}"
-    const val LOUNGE_MEMBERS = "lounge-members"
 
     fun chat(roomId: String) = "chat/$roomId"
     fun publicProfile(profileHandle: String) = "profile/$profileHandle"
 }
 
-private fun MelodyUiState.loungeProfileHandlesByAlias(): Map<String, String> = buildMap {
-    profile.profileHandle.takeIf(String::isNotBlank)?.let { handle ->
-        put(profile.accountAlias, handle)
-        put(profile.nearbyDisplayAlias, handle)
-    }
-    nearbyListeners.forEach { listener ->
-        listener.profileHandle?.takeIf(String::isNotBlank)?.let { put(listener.displayAlias, it) }
-    }
-    (following + followers).forEach { connection ->
-        connection.profileHandle?.takeIf(String::isNotBlank)?.let { put(connection.displayAlias, it) }
-    }
-}
 
 @Composable
 fun MelodyBubbleApp(
@@ -127,7 +100,6 @@ fun MelodyBubbleApp(
     val musicSearchState by viewModel.musicSearchState.collectAsState()
     val genreCatalogState by viewModel.genreCatalogState.collectAsState()
     val previewPlaybackState by viewModel.previewPlaybackState.collectAsState()
-    val buildingLoungeState by viewModel.buildingLoungeState.collectAsState()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val permissionPreferences = remember {
@@ -300,7 +272,6 @@ fun MelodyBubbleApp(
                     previewPlaybackState = previewPlaybackState,
                     musicSearchState = musicSearchState,
                     genreCatalogState = genreCatalogState,
-                    buildingLoungeState = buildingLoungeState,
                     viewModel = viewModel,
                     onStartSharing = ::requestSharingStart,
                     onStopSharing = {
@@ -318,7 +289,6 @@ fun MelodyBubbleApp(
                     onOpenFollowers = { navController.navigate(Route.FOLLOWERS) },
                     onOpenTrack = ::openTrackOnDevice,
                     onOpenProfile = { navController.navigate(Route.publicProfile(it)) },
-                    onOpenLoungeMembers = { navController.navigate(Route.LOUNGE_MEMBERS) },
                 )
             }
             composable(Route.USER_DETAIL) {
@@ -415,23 +385,6 @@ fun MelodyBubbleApp(
                     initialFollowing = false,
                     onBack = { navController.popBackStack() },
                     onUnfollow = viewModel::unfollowRelationship,
-                    onOpenProfile = { navController.navigate(Route.publicProfile(it)) },
-                    modifier = Modifier.statusBarsPadding(),
-                )
-            }
-            composable(Route.LOUNGE_MEMBERS) {
-                LoungeMembersScreen(
-                    snapshot = buildingLoungeState.subLoungeSnapshot,
-                    selfMember = state.profile.profileHandle.takeIf(String::isNotBlank)?.let { handle ->
-                        LoungeMemberProfileDto(
-                            profileHandle = handle,
-                            displayName = state.profile.accountAlias,
-                            profileColor = "#%08X".format(state.profile.colorHex and 0xFFFFFFFFL),
-                            avatarUrl = state.profile.avatarUrl,
-                        )
-                    },
-                    profileHandlesByAlias = state.loungeProfileHandlesByAlias(),
-                    onBack = { navController.popBackStack() },
                     onOpenProfile = { navController.navigate(Route.publicProfile(it)) },
                     modifier = Modifier.statusBarsPadding(),
                 )
@@ -575,7 +528,6 @@ private fun MainShell(
     previewPlaybackState: PreviewPlaybackState,
     musicSearchState: MusicSearchUiState,
     genreCatalogState: GenreCatalogUiState,
-    buildingLoungeState: BuildingLoungeUiState,
     viewModel: MelodyViewModel,
     onStartSharing: () -> Unit,
     onStopSharing: () -> Unit,
@@ -587,7 +539,6 @@ private fun MainShell(
     onOpenFollowers: () -> Unit,
     onOpenTrack: (Track) -> Unit,
     onOpenProfile: (String) -> Unit,
-    onOpenLoungeMembers: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -666,31 +617,6 @@ private fun MainShell(
                 onSearchInMusicApp = { track ->
                     MusicAppLauncher.openTrack(context, track.title, track.artist, track.externalUrl)
                 },
-            )
-            MainTab.LOUNGE -> BuildingLoungeMapScreen(
-                state = buildingLoungeState,
-                previewPlaybackState = previewPlaybackState,
-                onLocationUpdate = viewModel::refreshBuildingLounges,
-                onLocationUnavailable = viewModel::setBuildingLoungeLocationUnavailable,
-                onHeartbeat = viewModel::heartbeatBuildingLounge,
-                onCreateLounge = viewModel::createLocationLounge,
-                onEnter = viewModel::enterBuildingLounge,
-                onLeave = viewModel::leaveBuildingLounge,
-                onCreateSubLounge = viewModel::createBuildingSubLounge,
-                onOpenSubLounge = viewModel::openSubLounge,
-                onLeaveSubLounge = viewModel::leaveSubLounge,
-                onDeleteSubLounge = viewModel::deleteSubLounge,
-                onSearchTracks = viewModel::searchLoungeTracks,
-                onSendSearchedTrack = viewModel::sendSearchedTrackToLounge,
-                onDeleteCard = viewModel::deleteLoungeCard,
-                onReactToCard = viewModel::reactToLoungeCard,
-                onPlayRecommendedTrack = { title, artist -> viewModel.playMusicPreview(title, artist) },
-                onVote = viewModel::voteInSubLounge,
-                onRefreshSubLounge = viewModel::refreshSubLounge,
-                onOpenProfile = onOpenProfile,
-                onOpenMembers = onOpenLoungeMembers,
-                profileHandlesByAlias = state.loungeProfileHandlesByAlias(),
-                modifier = contentModifier
             )
             MainTab.INBOX -> InboxScreen(
                 chats = state.chats,

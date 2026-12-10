@@ -3,7 +3,6 @@ package com.melodybubble.server.nearby
 import com.melodybubble.server.realtime.RealtimeEnvelope
 import com.melodybubble.server.realtime.RealtimeEventTypes
 import com.melodybubble.server.realtime.RealtimePublisher
-import com.melodybubble.server.lounge.LocationLoungeService
 import com.melodybubble.server.realtime.RealtimeQueues
 import com.melodybubble.server.safety.ActionRateLimiter
 import com.melodybubble.server.taste.TasteMatchService
@@ -176,7 +175,6 @@ class NearbyService(
     private val jdbc: JdbcTemplate,
     private val rateLimiter: ActionRateLimiter,
     private val realtime: RealtimePublisher,
-    private val locationLounges: LocationLoungeService,
     private val tasteMatches: TasteMatchService,
     @Value("\${app.nearby.presence-ttl-seconds:90}") private val presenceTtlSeconds: Long,
     @Value("\${app.nearby.max-radius-meters:20}") private val maxRadiusMeters: Int,
@@ -444,7 +442,6 @@ class NearbyService(
             expiresAt,
         )
         if (updated == 0) return
-        locationLounges.reconcileAfterLocationChange()
         publishNearbySnapshotsAfterCommit(previousViewers + nearbyViewerIds(userId))
     }
 
@@ -595,7 +592,6 @@ class NearbyService(
             userId,
             userId,
         )
-        locationLounges.reconcileAfterLocationChange()
         publishNearbySnapshotsAfterCommit(previousViewers, removedHandles.toSet())
     }
 

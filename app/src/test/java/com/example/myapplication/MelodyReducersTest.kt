@@ -1,11 +1,9 @@
 package com.example.myapplication
 
 import com.example.myapplication.core.model.DisplayPosition
-import com.example.myapplication.core.model.LoungePoll
 import com.example.myapplication.core.model.MelodyReducers
 import com.example.myapplication.core.model.NearbyDelta
 import com.example.myapplication.core.model.NearbyListener
-import com.example.myapplication.core.model.PollOption
 import com.example.myapplication.core.model.Proximity
 import com.example.myapplication.core.model.RelationshipStatus
 import com.example.myapplication.data.remote.ApiEnvironment
@@ -48,22 +46,6 @@ class MelodyReducersTest {
         assertEquals(listOf("mint", "nova"), result.listeners.map { it.nearbyHandle })
     }
 
-    @Test
-    fun switchingVoteMovesOneVoteAndKeepsSingleChoice() {
-        val poll = LoungePoll(
-            id = "poll",
-            question = "분위기",
-            options = listOf(PollOption("indie", "Indie", 4), PollOption("rnb", "R&B", 3)),
-            myChoice = "indie"
-        )
-
-        val result = MelodyReducers.applyVote(poll, "rnb")
-
-        assertEquals("rnb", result.myChoice)
-        assertEquals(3, result.options.first { it.id == "indie" }.voteCount)
-        assertEquals(4, result.options.first { it.id == "rnb" }.voteCount)
-        assertEquals(7, result.totalVotes)
-    }
 
     @Test
     fun chatRequiresMutualFollowAndNonBlankMessage() {

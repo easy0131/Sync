@@ -5,9 +5,9 @@
 ### 현재 Android에 선언된 계약 경계
 
 - REST: 로그인, 토큰 갱신, 내 프로필·Presence 공개 범위, 주변 snapshot·인기 음악·리액션, 팔로우·차단·신고, 맞팔 대화방·메시지·읽음
-- STOMP SEND: Presence, 위치·음악, 리액션, 채팅·읽음, 라운지 입장·퇴장·카드·리액션·투표
-- STOMP SUBSCRIBE: 개인 nearby/chat/notifications/reactions/errors Queue와 참가 중인 하위 라운지 Topic
-- 후속 계약: 채팅 typing, 지역 trend·pulse, 라운지 reaction Topic, 행사 Topic
+- STOMP SEND: Presence, 위치·음악, 리액션, 채팅·읽음
+- STOMP SUBSCRIBE: 개인 nearby/chat/notifications/reactions/errors Queue
+- 후속 계약: 채팅 typing, 지역 trend·pulse, 행사 Topic
 
 좌표는 Presence TTL 동안 최신값 한 건만 저장하며 주변 응답에는 실제 좌표·방향·정확 거리를 포함하지 않습니다.
 
@@ -32,8 +32,6 @@
 | 사용자 상세 | 선택한 시드 사용자 | snapshot 또는 `GET /api/v1/nearby/{nearbyHandle}`; `GET /api/v1/profiles/{profileHandle}` | 수신 리액션 `/user/queue/reactions` | 임시 handle과 안정적인 공개 profile handle, 공개 음악·취향 요약 |
 | 팔로우 | 서버 관계 상태 | `PUT`·`DELETE /api/v1/nearby/{nearbyHandle}/follow`, `PUT`·`DELETE /api/v1/profiles/{profileHandle}/follow` | 결과 `/user/queue/notifications` 확장 가능 | 팔로우·맞팔 상태와 맞팔 대화방 ID |
 | 차단·신고 | 서버 차단 목록·신고 접수 | `PUT /api/v1/nearby/{nearbyHandle}/block`, `GET /api/v1/me/blocks`, `DELETE /api/v1/me/blocks/{blockId}`, `POST /api/v1/nearby/{nearbyHandle}/reports` | 처리 결과는 요청자에게만 반환 | 공개 메시지 없이 본인 처리 결과만 표시 |
-| 라운지 목록 | 위치 기반 건물 라운지 | `GET /api/v1/building-lounges/nearby` | 없음 | 실제 좌표는 서버 입장 검증에만 사용 |
-| 라운지 상세 | 서버 하위 라운지 snapshot | 참가·퇴장·청취·카드·리액션·투표 REST | `/topic/sub-lounges/{subLoungeId}` | 별칭·공개 음악·추천 카드·집계 투표 |
 | 인박스 | 서버 리액션 이력·대화방 | `GET /api/v1/nearby/reactions`, `GET /api/v1/notifications`, `GET /api/v1/chat/rooms` | `/user/queue/notifications`, `/user/queue/reactions`, `/user/queue/chat` | 본인에게 전달된 알림·대화 미리보기 |
 | 1:1 채팅 | 서버 대화 | `GET /api/v1/chat/rooms`, `GET`·`POST /api/v1/chat/rooms/{roomId}/messages`, `PUT /api/v1/chat/rooms/{roomId}/read` | `/user/queue/chat`의 생성·메시지·읽음·방 갱신 이벤트 | 맞팔이며 차단되지 않은 대화방의 텍스트와 전송 상태 |
 | 마이·설정 | 캐시된 계정별 프로필 | `GET /api/v1/me`, `PATCH /api/v1/me`, `POST /api/v1/me/avatar/randomize`, `PUT /api/v1/me/privacy`, `PUT /api/v1/me/melody-alias` | 설정 반영 알림은 개인 Queue 선택 | DiceBear 아바타·본인 프로필·취향·공개 범위·멜로디 별칭 |
@@ -254,52 +252,6 @@ GET /api/v1/nearby/reactions?limit=100
 
 전송은 `clientReactionId`로 멱등 처리합니다. 수신 이력 조회는 WebSocket 재연결 뒤 누락된 `/user/queue/reactions` 이벤트를 복구하는 용도이며 최신순으로 반환합니다.
 
-### 건물·하위 라운지 — 구현됨
-
-```http
-GET /api/v1/building-lounges/nearby?latitude={lat}&longitude={lng}
-POST /api/v1/building-lounges/{loungeId}/enter
-POST /api/v1/building-lounges/{loungeId}/heartbeat
-POST /api/v1/building-lounges/{loungeId}/leave
-GET /api/v1/building-lounges/{loungeId}/sub-lounges
-POST /api/v1/building-lounges/{loungeId}/sub-lounges
-GET /api/v1/building-lounges/sub-lounges/{subLoungeId}
-POST /api/v1/building-lounges/sub-lounges/{subLoungeId}/join
-POST /api/v1/building-lounges/sub-lounges/{subLoungeId}/leave
-PUT /api/v1/building-lounges/sub-lounges/{subLoungeId}/listening
-POST /api/v1/building-lounges/sub-lounges/{subLoungeId}/cards
-POST /api/v1/building-lounges/cards/{cardId}/reactions
-PUT /api/v1/building-lounges/sub-lounges/{subLoungeId}/vote
-```
-
-```json
-{
-  "id": "sub-lounge-uuid",
-  "buildingLoungeId": "building-lounge-uuid",
-  "title": "사용자가 만든 재즈방",
-  "style": "Jazz",
-  "memberCount": 2,
-  "joined": true,
-  "cards": [
-    {
-      "id": "card-uuid",
-      "trackTitle": "Blue Night",
-      "artistName": "Wave to Earth",
-      "reactionCount": 12
-    }
-  ],
-  "poll": {
-    "options": [
-      { "key": "CHILL", "voteCount": 1 },
-      { "key": "FOCUS", "voteCount": 0 },
-      { "key": "ENERGY", "voteCount": 1 }
-    ],
-    "myVote": "CHILL"
-  }
-}
-```
-
-주변 조회는 OSM ID를 기준으로 실제 건물을 24시간 캐시합니다. OSM 장애 시 기존 캐시만 반환하며 테스트 fixture나 기본 하위 라운지를 생성하지 않습니다.
 
 ### 채팅 — 구현됨
 
@@ -362,11 +314,6 @@ PUT /api/v1/chat/rooms/{roomId}/read
 | `/app/chat/send` (후속) | `requestId`, `clientMessageId`, `roomId`, `content`, `clientSentAt` | 현재 구현은 REST 메시지 저장 API 사용 |
 | `/app/chat/read` (후속) | `requestId`, `roomId`, `lastReadMessageId` | 현재 구현은 REST `PUT /api/v1/chat/rooms/{roomId}/read` 사용 |
 | `/app/chat/typing` (후속) | `roomId`, `isTyping` | 저장 안 함 |
-| `/app/room/join` | `requestId`, `roomId` | 멤버십·현재 접속 갱신 |
-| `/app/room/leave` | `requestId`, `roomId` | 퇴장 시각 갱신 |
-| `/app/room/card` | `requestId`, `roomId`, `track` | 카드 TTL 저장 |
-| `/app/room/reaction` | `requestId`, `roomId`, `cardId?`, `reactionType` | 중복 방지 후 저장 |
-| `/app/room/vote` | `requestId`, `roomId`, `voteType`, `targetKey` | 사용자·voteType별 upsert |
 | `/app/area/pulse` (후속) | `requestId`, `pulseType`, `trackKey?` | 임시 집계만 |
 
 위·경도는 기기에서 서버로 보내는 민감 입력일 뿐, 주변 사용자 응답이나 공개 Topic payload로 되돌려 보내지 않습니다.
@@ -465,7 +412,6 @@ ACK 예시:
 |---|---|
 | `/topic/area/{areaId}/trend` (후속) | 최소 인원 기준을 통과한 장르·아티스트·곡·분위기 집계 |
 | `/topic/area/{areaId}/pulse` (후속) | `pulseType`, 정규화 track key, 집계 count, 짧은 만료 시간 |
-| `/topic/sub-lounges/{subLoungeId}` | 참가 인원, 청취 상태, 추천 카드·리액션, 분위기 투표 |
 | `/topic/event/{eventId}/live` (후속) | 개인 식별자가 없는 행사 집계 상태 |
 | `/topic/event/{eventId}/notice` (후속) | 운영 공지 |
 
@@ -474,7 +420,6 @@ ACK 예시:
 ## 7. 권한·오류 기준
 
 - 개인 Queue는 본인만 구독합니다.
-- 라운지 Topic은 가입 또는 입장 권한 확인 후 구독합니다.
 - 채팅 SEND는 맞팔·차단·계정 상태를 서버에서 다시 검증합니다.
 - `requestId`와 `clientMessageId`로 재전송 중복을 제거합니다.
 - 입력 중 상태, 위치, heartbeat, pulse는 유실되어도 재전송 큐에 영구 저장하지 않습니다.

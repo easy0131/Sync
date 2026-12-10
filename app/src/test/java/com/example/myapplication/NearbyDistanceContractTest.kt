@@ -25,7 +25,6 @@ import com.example.myapplication.nearby.PeerProximityMeasurement
 import com.example.myapplication.service.NearbyLocationPolicy
 import com.example.myapplication.service.AccuracyFirstLocationSelector
 import com.example.myapplication.service.NearbyLocationSample
-import com.example.myapplication.ui.screens.mapLocationMaxAccuracyMeters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -181,12 +180,6 @@ class NearbyDistanceContractTest {
         assertFalse(NearbyLocationPolicy.isReusableForPresenceKeepAlive(36f))
         assertFalse(NearbyLocationPolicy.isReusableForPresenceKeepAlive(Float.NaN))
         assertFalse(NearbyLocationPolicy.isReusableForPresenceKeepAlive(null))
-    }
-
-    @Test
-    fun mapRecenteringAcceptsAndroidApproximateLocationWithoutWeakeningPreciseMode() {
-        assertEquals(50f, mapLocationMaxAccuracyMeters(hasFineLocationPermission = true))
-        assertEquals(5_000f, mapLocationMaxAccuracyMeters(hasFineLocationPermission = false))
     }
 
     @Test

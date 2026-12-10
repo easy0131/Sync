@@ -17,9 +17,7 @@
 | 현재 음악 상태 | TTL·정규화 track 저장 | 현재 표시 캐시 선택 | 장기 청취 이력으로 확장하지 않음 |
 | 알림 | 저장 | 읽기 UX용 캐시 선택 | 서버가 원본 |
 | 채팅 메시지 | 저장 | 최근 대화 캐시·미전송 outbox 선택 | 오프라인 표시와 멱등 재전송 |
-| 라운지 멤버·카드·투표·리액션 | 저장 또는 TTL | 화면 캐시·미전송 outbox 선택 | Topic 재구독 후 서버 상태로 정합화 |
 | 신고·운영 상태 | 저장 | 저장 안 함 | 서버 운영 원본 |
-| 지역·행사·라운지 정의 | 저장 | 읽기 캐시 선택 | 서버가 활성 상태와 만료를 결정 |
 
 현재 Android 구현에서 공유 서비스가 쓰는 비민감 운영 상태는 Room과 별개입니다. `melody_bubble_sharing_state` SharedPreferences에는 공유 활성 여부, 마지막 갱신 시각, `excellent/good/fair/poor/unknown` 정확도 품질만 저장합니다. 위·경도, provider, 이동 경로는 저장하거나 로그하지 않으며 현재 데모에서는 서버로도 전송하지 않습니다. `melody_bubble_now_playing_fallback`에는 transport 알림에서 길이를 제한·정리한 제목, 표시 문자열, 갱신 시각, 활성 여부만 저장하고, 앱이 다시 활성화될 때 이를 현재 음악의 수동 폴백 모델로 읽습니다. 원본 앱 패키지·알림 key·장기 청취 이력은 남기지 않습니다. `melody-bubble-session`에는 온보딩 완료 여부만 둡니다.
 
@@ -30,7 +28,6 @@
 Room 3→4 migration은 삭제된 기능의 `offline_exchange_local`과 `sync_outbox`를 제거합니다. 과거 버전에서 업그레이드할 수 있도록 이전 schema JSON은 migration 이력으로만 보존합니다.
 ### 후속 선택적 비민감 캐시
 
-- 라운지 목록·카드·투표 snapshot
 - 알림 목록
 - 본인 프로필·공개 범위의 표시용 사본
 - 공개 범위가 적용된 주변 버블의 짧은 캐시
@@ -67,7 +64,6 @@ Room 3→4 migration은 삭제된 기능의 `offline_exchange_local`과 `sync_ou
 | 현재 음악 | `music_statuses`가 track FK와 snapshot을 가짐 | album/image/platform/source/isPlaying/genre·mood가 필요한 경우 컬럼 또는 JSON 계약 보강 |
 | 채팅 | `chat_messages`에 idempotency 키는 보이나 시각·read 상태가 다이어그램에서 충분히 명확하지 않음 | `sent_at`, `read_at` 또는 별도 per-user receipt, content 길이, 보존 기간 확정 |
 | 알림 | `notifications.payload JSONB` | type별 payload schema/version, 민감 필드 금지, 보존·삭제 정책 확정 |
-| 라운지 | room/card/reaction/vote와 TTL이 있음 | 카드 track snapshot, vote 집계 기준, 수정·중복·만료 정책 확정 |
 | 지역 집계 | `areas`는 있으나 trend/pulse 이력 테이블은 없음 | Redis/메모리 집계로 둘지, 익명 임계값과 TTL 확정 |
 | 신고 | reports는 있으나 증거·운영 이력이 제한적 | 상태 전이, 감사 로그, 보존·접근 권한 확정 |
 | 스키마 공통 | 일부 테이블의 created/updated/TTL 및 FK delete 정책이 일관되지 않음 | 시간대, index, cascade/restrict, soft delete, enum/check constraint, migration 규칙 확정 |
@@ -103,7 +99,6 @@ Room 3→4 migration은 삭제된 기능의 `offline_exchange_local`과 `sync_ou
 
 - 맞팔 전에는 자유 텍스트 대신 정해진 음악 리액션만 허용합니다.
 - 맞팔·차단·정지·공개 범위·rate limit은 서버에서 검증합니다.
-- 라운지에는 자유 텍스트 그룹 채팅을 넣지 않습니다.
 - 신고·차단 결과는 공개 Topic이 아니라 개인 응답으로 전달합니다.
 
 ## 6. 현재 정리 동작과 후속 삭제·백업 기준

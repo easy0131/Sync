@@ -19,11 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PersonOutline
@@ -70,7 +68,7 @@ import com.example.myapplication.data.AvatarProfileResolver
 import com.example.myapplication.ui.theme.CurrentSyncPalette
 
 /**
- * Renders a user's profile avatar consistently across nearby, chat, notifications and lounges.
+ * Renders a user's profile avatar consistently across nearby, chat and notifications.
  * A stable DiceBear avatar is used while an older response has no avatar URL, so user identities
  * never fall back to initials.
  */
@@ -473,7 +471,6 @@ fun MelodyBottomNavigationBar(
 private fun MainTab.icon(): ImageVector = when (this) {
     MainTab.HOME -> Icons.Outlined.Home
     MainTab.NEARBY -> Icons.Outlined.Radar
-    MainTab.LOUNGE -> Icons.Outlined.Groups
     MainTab.INBOX -> Icons.Outlined.ChatBubbleOutline
     MainTab.MY -> Icons.Outlined.PersonOutline
 }

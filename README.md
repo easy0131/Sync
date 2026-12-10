@@ -1,5 +1,8 @@
 <img width="1016" height="195" alt="image" src="https://github.com/user-attachments/assets/935cc69d-e1b7-4e59-b02f-4ca15f5e7f73" />
 
+> `main`은 홈·근처·채팅·마이 기능을 제공합니다. 라운지 전체 구현과 전용 문서는 [feature/lounge](https://github.com/easy0131/Sync/tree/feature/lounge) 브랜치에 보존되어 있습니다.
+> 기존 DB와의 Flyway 호환성을 위해 과거 마이그레이션 파일은 유지하며, 라운지 API·화면·구독·예약 작업은 실행되지 않습니다.
+
 # 26s-w2-c3-01
 
 ## 공통과제 II : 협업형 실전 산출물 제작 (2인 1팀)
@@ -33,7 +36,7 @@
 - [ ] LLM Wrapper
 - [ ] Cross-Platform
 
-Sync는 **STOMP over WebSocket**을 중심으로 주변 사용자 상태, 음악 리액션, 1:1 채팅, 음악 라운지와 실시간 투표를 동기화한다. 사용자별 이벤트는 개인 Queue로, 여러 사용자가 함께 보는 라운지 이벤트는 Topic으로 전달한다.
+Sync는 **STOMP over WebSocket**을 중심으로 주변 사용자 상태, 음악 리액션, 1:1 채팅을 동기화한다. 사용자별 이벤트는 개인 Queue로 전달한다.
 
 ---
 
@@ -45,14 +48,12 @@ Sync는 **STOMP over WebSocket**을 중심으로 주변 사용자 상태, 음악
 - **핵심 구현 요소:**
   - Foreground Service와 Presence heartbeat를 이용한 사용자 주도 주변 공유
   - STOMP 개인 Queue 기반 주변 사용자·리액션·채팅 실시간 갱신
-  - 위치 기반 음악 라운지 Topic과 추천곡·리액션·투표 동기화
   - 공개 범위·차단 관계·위치 TTL을 적용한 개인정보 보호
 - **사용 / 시연 시나리오:**
   1. Google 계정으로 로그인하고 음악 취향 프로필을 설정한다.
   2. 주변 공유를 시작해 근처의 익명 음악 버블을 확인한다.
   3. 취향 유사도가 높은 사용자의 공개 음악 프로필을 열어 리액션과 팔로우를 보낸다.
   4. 맞팔 사용자와 1:1 실시간 채팅을 시작한다.
-  5. 실제 건물 기반 음악 라운지에 입장해 추천곡을 공유하고 투표에 참여한다.
 - **팀원별 역할:** Android와 Spring Boot 서버를 함께 개발하고, 기능 단위로 앱·API·실시간 계약·테스트를 나누어 구현했다.
 
 ### 개발 일정
@@ -79,8 +80,6 @@ Sync는 **STOMP over WebSocket**을 중심으로 주변 사용자 상태, 음악
 | 현재 음악·검색 | NotificationListener·MediaSession 감지, iTunes 검색과 미리듣기 | 필수 |
 | 음악 리액션·팔로우 | 정해진 리액션, 팔로우·맞팔, 공개 프로필 | 필수 |
 | 1:1 채팅 | REST 내역 조회와 STOMP 개인 Queue 실시간 메시지 | 필수 |
-| 위치 기반 음악 라운지 | OSM 건물 탐색, 하위 라운지 생성·입장·퇴장 | 필수 |
-| 추천곡·실시간 투표 | 라운지 곡 카드, 리액션, 장르·분위기 투표 | 필수 |
 | BLE 근접 보정 | GPS/PostGIS 탐색을 보조하는 근거리 beacon·측정 | 선택 |
 | 취향 임베딩 | 청취 데이터 기반 유사도 모델 학습·평가 및 shadow 적용 | 선택 |
 
@@ -102,7 +101,7 @@ flowchart LR
         REST[REST API]
         STOMP[STOMP WebSocket]
         POLICY[Privacy · Social Policy]
-        DOMAIN[Presence · Chat · Lounge · Taste]
+        DOMAIN[Presence · Chat · Taste]
     end
 
     subgraph Data[Data & Messaging]
@@ -123,7 +122,7 @@ flowchart LR
 ```
 
 - 인증, 초기 화면 조회, 설정 변경과 과거 기록 조회는 REST API가 담당한다.
-- 주변 사용자 변화, 개인 알림, 채팅과 라운지 이벤트는 STOMP over WebSocket으로 전달한다.
+- 주변 사용자 변화, 개인 알림, 채팅 이벤트는 STOMP over WebSocket으로 전달한다.
 - 수신자별 주변 정보는 공개 Topic에 방송하지 않고 공개 범위와 차단 관계를 적용한 뒤 개인 Queue로 전달한다.
 - 위치 데이터에는 TTL을 적용하며, 공유 종료 후 주변 검색 대상에서 제거한다.
 
@@ -147,15 +146,11 @@ flowchart LR
 
 <!-- 스크린샷 -->
 
-#### 4. 건물 지도·음악 라운지
+#### 4. 인박스·1:1 채팅
 
 <!-- 스크린샷 -->
 
-#### 5. 인박스·1:1 채팅
-
-<!-- 스크린샷 -->
-
-#### 6. 마이페이지·설정
+#### 5. 마이페이지·설정
 
 <!-- 스크린샷 -->
 
@@ -169,7 +164,6 @@ flowchart LR
 | 주변 탐색 | nearby_beacons, direct_proximity_measurements | 익명 handle과 BLE·위치 기반 근접 구간 관리 |
 | 소셜 | follows, blocks, reports, music_reactions | 팔로우·맞팔, 차단·신고, 음악 리액션 관리 |
 | 채팅 | chat_rooms, chat_messages | 맞팔 사용자 간 1:1 대화와 읽음 상태 관리 |
-| 라운지 | location_lounges, sub_lounges, members, cards, votes | 실제 공간 기반 라운지와 추천곡·투표 관리 |
 | 로컬 저장 | Room, SharedPreferences, Android Keystore | 비민감 UI 상태와 암호화된 인증 토큰 저장 |
 
 Android Room에는 원시 좌표, 이동 경로, 주변 사용자 목록이나 JWT를 저장하지 않는다. 서버의 위치 데이터는 현재 공유 세션에만 사용하고 TTL 만료 시 검색 대상에서 제외한다.
@@ -183,9 +177,7 @@ Android Room에는 원시 좌표, 이동 경로, 주변 사용자 목록이나 J
 | STOMP SEND | `/app/presence/*` | Presence 시작·heartbeat·종료 | session ID, timestamp | ACK·주변 Delta | 개인 Queue |
 | STOMP Queue | `/user/queue/nearby` | 주변 사용자·인기곡 갱신 | - | 실시간 event envelope | 수신자별 정책 적용 |
 | REST / STOMP | `/api/v1/chat/**`, `/user/queue/chat` | 대화방·메시지 조회 및 실시간 갱신 | room ID, message | message·read state | 맞팔 권한 확인 |
-| REST / STOMP | `/api/v1/location-lounges/**`, `/topic/sub-lounges/{id}` | 라운지 입장·추천곡·리액션·투표 | lounge ID, track, vote | lounge snapshot·event | 참여 권한 확인 |
-| External API | Google Maps · Fused Location | 지도 표시와 현재 위치 획득 | 위치 권한 | 지도·기기 위치 | 원시 좌표 외부 노출 금지 |
-| External API | OpenStreetMap Overpass | 주변 실제 건물 조회 | 위치 주변 query | OSM 건물 정보 | 서버 24시간 캐시 |
+| Device API | Fused Location Provider | 주변 공유를 위한 현재 위치 획득 | 위치 권한 | 기기 위치 | 다른 사용자에게 원시 좌표 미노출 |
 | External API | iTunes Search | 곡·아티스트·앨범 이미지·미리듣기 검색 | 검색어 | track metadata | HTTPS 결과만 사용 |
 | External API | Deezer Artist Search | 아티스트 이미지 보강 | 아티스트명 | artist image | iTunes 이미지 fallback |
 
@@ -195,7 +187,7 @@ Android Room에는 원시 좌표, 이동 경로, 주변 사용자 목록이나 J
 
 ## 산출물 및 실행 방법
 
-- **산출물 설명:** 근거리 음악 탐색, 소셜 연결, 채팅과 음악 라운지를 제공하는 Android 앱과 Spring Boot 실시간 서버
+- **산출물 설명:** 근거리 음악 탐색, 소셜 연결, 1:1 채팅을 제공하는 Android 앱과 Spring Boot 실시간 서버
 - **실행 환경:** Android Studio, JDK 21, Android API 24+, Docker Desktop
 - **실행 방법:** Android 앱과 Spring Boot 서버를 각각 실행하고 REST·STOMP endpoint를 `local.properties`에 설정한다.
 - **시연 영상 / 이미지:** 추가 예정
@@ -207,7 +199,6 @@ Android Room에는 원시 좌표, 이동 경로, 주변 사용자 목록이나 J
 API_BASE_URL=http://10.0.2.2:8080
 STOMP_WS_URL=ws://10.0.2.2:8080/ws
 GOOGLE_WEB_CLIENT_ID=your-client-id.apps.googleusercontent.com
-GOOGLE_MAPS_API_KEY=your-google-maps-key
 ```
 
 ```bash
@@ -249,10 +240,10 @@ PowerShell에서는 `export NAME=value` 대신 `$env:NAME='value'`를 사용한�
 
 | 분류 | 사용 기술 |
 |---|---|
-| 핵심 기술 | STOMP over WebSocket, 개인 Queue, 라운지 Topic, Foreground Service |
+| 핵심 기술 | STOMP over WebSocket, 개인 Queue, Foreground Service |
 | Android | Kotlin, Jetpack Compose, Material 3, MVVM, Coroutines, StateFlow |
 | 네트워크 | Retrofit, OkHttp, Gson |
-| 위치·근접 | Fused Location Provider, Google Maps SDK, BLE, Nearby Connections |
+| 위치·근접 | Fused Location Provider, BLE, Nearby Connections |
 | 음악 | NotificationListenerService, MediaSession, iTunes Search, Deezer |
 | Backend | Kotlin, Spring Boot 3, Spring Security, Spring WebSocket, JDBC, JWT |
 | 데이터 저장 | PostgreSQL, PostGIS, Flyway, Android Room |
@@ -289,7 +280,6 @@ PowerShell에서는 `export NAME=value` 대신 `$env:NAME='value'`를 사용한�
 - [MVP 구현 기준](docs/MVP_GUIDE.md)
 - [API·실시간 계약](docs/API_CONTRACT.md)
 - [데이터 저장 및 개인정보 기준](docs/DATA_POLICY.md)
-- [위치 기반 라운지 구현 문서](docs/LOCATION_LOUNGE_REIMPLEMENTATION.md)
 - [Information Architecture](Information%20architecture.png)
 - [Wireframe](wireframe.png)
 - [Database Diagram](DB.png)

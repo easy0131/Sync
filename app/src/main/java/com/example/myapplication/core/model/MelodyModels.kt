@@ -3,7 +3,6 @@ package com.example.myapplication.core.model
 enum class MainTab(val label: String) {
     HOME("홈"),
     NEARBY("근처"),
-    LOUNGE("라운지"),
     INBOX("채팅"),
     MY("마이")
 }
@@ -136,22 +135,6 @@ data class PopularTrack(
     val listenerCount: Int,
     val reactionCount: Int
 )
-
-data class PollOption(
-    val id: String,
-    val label: String,
-    val voteCount: Int
-)
-
-data class LoungePoll(
-    val id: String,
-    val question: String,
-    val options: List<PollOption>,
-    val myChoice: String? = null,
-    val isOpen: Boolean = true
-) {
-    val totalVotes: Int get() = options.sumOf { it.voteCount }
-}
 
 data class InboxNotification(
     val id: String,

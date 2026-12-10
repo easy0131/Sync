@@ -25,6 +25,5 @@ class DemoSeed(
             jdbc.update("insert into users(id,email,password_hash,display_name,profile_color) values (?,?,?,?,?)", id, email, encoder.encode("demo1234"), name, color)
             jdbc.update("insert into user_privacy_settings(user_id) values (?)", id)
         }
-        jdbc.update("insert into lounges(id,title,description,theme) values (?,?,?,?)", UUID.randomUUID(), "캠퍼스 나이트", "지금 듣는 곡을 가볍게 나누는 라운지", "NIGHT")
     }
 }

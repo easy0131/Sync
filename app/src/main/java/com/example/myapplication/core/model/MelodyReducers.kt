@@ -43,25 +43,6 @@ object MelodyReducers {
         )
     }
 
-    fun applyVote(poll: LoungePoll, optionId: String): LoungePoll {
-        if (!poll.isOpen || poll.options.none { it.id == optionId }) return poll
-        val previous = poll.myChoice
-        val options = poll.options.map { option ->
-            val withoutPrevious = if (option.id == previous && previous != optionId) {
-                (option.voteCount - 1).coerceAtLeast(0)
-            } else {
-                option.voteCount
-            }
-            option.copy(
-                voteCount = if (option.id == optionId && previous != optionId) {
-                    withoutPrevious + 1
-                } else {
-                    withoutPrevious
-                }
-            )
-        }
-        return poll.copy(options = options, myChoice = optionId)
-    }
 
     fun chatValidationError(
         content: String,

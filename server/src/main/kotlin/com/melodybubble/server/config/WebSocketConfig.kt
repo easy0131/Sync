@@ -2,7 +2,6 @@ package com.melodybubble.server.config
 
 import com.melodybubble.server.auth.JwtService
 import com.melodybubble.server.auth.JwtSession
-import com.melodybubble.server.lounge.SubLoungeTopicAuthorizer
 import com.melodybubble.server.realtime.RealtimeSessionPolicy
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
@@ -28,7 +27,6 @@ import java.util.concurrent.ConcurrentHashMap
 class WebSocketConfig(
     private val jwtService: JwtService,
     private val realtimeSessions: RealtimeSessionPolicy,
-    private val subLoungeTopics: SubLoungeTopicAuthorizer,
     @param:Value("\${app.realtime.broker-relay.enabled:false}") private val brokerRelayEnabled: Boolean,
     @param:Value("\${app.realtime.broker-relay.host:localhost}") private val brokerRelayHost: String,
     @param:Value("\${app.realtime.broker-relay.port:61613}") private val brokerRelayPort: Int,
@@ -103,15 +101,12 @@ class WebSocketConfig(
                         throw MessagingException("Authenticated, unexpired STOMP session required")
                     }
                 }
-                if (command == StompCommand.SUBSCRIBE && accessor.destination?.let(::isInternalBrokerTopic) == true) {
-                    throw MessagingException("Subscription to internal broker destinations is forbidden")
-                }
-                if (command == StompCommand.SUBSCRIBE && accessor.destination?.startsWith("/topic/sub-lounges/") == true) {
-                    val session = accessor.sessionId?.let(authenticatedSessions::get)
-                        ?: throw MessagingException("Authenticated STOMP session required")
-                    if (!subLoungeTopics.canSubscribe(session.userId, requireNotNull(accessor.destination))) {
-                        throw MessagingException("Active sub lounge membership required")
-                    }
+                // Group topics are retired. Keep broker-internal topics private as well.
+                if (command == StompCommand.SUBSCRIBE && accessor.destination?.let {
+                        it == "/topic" || it.startsWith("/topic/")
+                    } == true
+                ) {
+                    throw MessagingException("Client topic subscriptions are not supported")
                 }
                 return message
             }
@@ -125,20 +120,9 @@ class WebSocketConfig(
                     ?: return message
                 val session = accessor.sessionId?.let(authenticatedSessions::get) ?: return message
                 if (!realtimeSessions.isAllowed(session)) return null
-                val destination = accessor.destination
-                if (destination?.startsWith("/topic/sub-lounges/") == true &&
-                    !subLoungeTopics.canSubscribe(session.userId, destination)
-                ) {
-                    return null
-                }
                 return message
             }
         })
     }
 
-    private fun isInternalBrokerTopic(destination: String): Boolean =
-        destination == "/topic/unresolved-user" ||
-            destination.startsWith("/topic/unresolved-user/") ||
-            destination == "/topic/simp-user-registry" ||
-            destination.startsWith("/topic/simp-user-registry/")
 }

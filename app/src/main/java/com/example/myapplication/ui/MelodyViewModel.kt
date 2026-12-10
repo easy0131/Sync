@@ -4,7 +4,6 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.myapplication.core.model.MainTab
-import com.example.myapplication.core.model.ConnectionState
 import com.example.myapplication.core.model.NearbyListener
 import com.example.myapplication.core.model.Track
 import com.example.myapplication.core.model.ReportReason
@@ -14,22 +13,12 @@ import com.example.myapplication.core.model.ProfilePrivacySettings
 import com.example.myapplication.core.model.ProfileTrack
 import com.example.myapplication.audio.MusicPreviewPlayer
 import com.example.myapplication.data.DemoMelodyRepository
-import com.example.myapplication.MelodyApplication
 import com.example.myapplication.data.MelodyRepository
 import com.example.myapplication.data.AvatarCustomization
 import com.example.myapplication.data.presence.PresenceSyncCoordinator
-import com.example.myapplication.data.realtime.RealtimeConnectionState
-import com.example.myapplication.data.realtime.RealtimeDestinations
-import com.example.myapplication.data.realtime.RealtimeEvent
 import com.example.myapplication.data.remote.AuthRepository
 import com.example.myapplication.data.remote.ApiClient
-import com.example.myapplication.data.remote.BuildingLoungeRepository
-import com.example.myapplication.data.remote.BuildingLoungeSummaryDto
-import com.example.myapplication.data.remote.CreateLoungeCardRequestDto
-import com.example.myapplication.data.remote.LoungeRecommendationCardDto
-import com.example.myapplication.data.remote.SubLoungeSnapshotDto
 import com.example.myapplication.data.remote.MusicSearchRepository
-import com.example.myapplication.data.remote.LoungeMusicSearchResultDto
 import com.example.myapplication.data.remote.TokenResponse
 import com.example.myapplication.data.local.SecureTokenStore
 import com.example.myapplication.data.local.StoredSession
@@ -39,25 +28,12 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.UUID
 import retrofit2.HttpException
 import java.io.IOException
 
 private const val NEARBY_PREVIEW_TRACK_STABILITY_MILLIS = 700L
 private const val STOPPED_PREVIEW_FOLLOW_KEY = "\u0000stopped"
-private val LOCATION_LOUNGE_DETAIL_EVENT_TYPES = setOf(
-    "CHAT_ROOM_CREATED",
-    "CHAT_ROOM_DELETED",
-    "CHAT_ROOM_MOVED",
-    "CHAT_ROOM_MEMBER_JOINED",
-    "CHAT_ROOM_MEMBER_LEFT",
-    "RECOMMENDATION_CARD_CREATED",
-    "RECOMMENDATION_CARD_REACTED",
-    "RECOMMENDATION_CARD_DELETED",
-)
-
 internal fun List<NearbyListener>.findPreviewSource(
     nearbyHandle: String?,
     profileHandle: String?,
@@ -104,56 +80,10 @@ data class GenreCatalogUiState(
     val errorMessage: String? = null,
 )
 
-data class UserMapLocation(
-    val latitude: Double,
-    val longitude: Double,
-    val accuracyMeters: Float? = null
-)
-
-data class BuildingLoungeUiState(
-    val loading: Boolean = false,
-    val loadFailed: Boolean = false,
-    val userLocation: UserMapLocation? = null,
-    val lounges: List<BuildingLoungeSummaryDto> = emptyList(),
-    val enteredLoungeId: String? = null,
-    val subLounges: List<com.example.myapplication.data.remote.SubLoungeSummaryDto> = emptyList(),
-    val selectedSubLoungeId: String? = null,
-    val subLoungeSnapshot: SubLoungeSnapshotDto? = null,
-    val detailLoading: Boolean = false,
-    val trackSearchLoading: Boolean = false,
-    val cardSubmitting: Boolean = false,
-    val trackSearchResults: List<LoungeMusicSearchResultDto> = emptyList(),
-    val currentDetectedTrack: Track? = null,
-    val realtimeState: ConnectionState = ConnectionState.DISCONNECTED,
-    val message: String? = null
-)
-
-internal class LoungeExitGraceTracker(
-    private val graceMillis: Long = 60_000L,
-) {
-    private var outsideSinceMillis: Long? = null
-
-    fun shouldExit(inside: Boolean, nowMillis: Long): Boolean {
-        if (inside) {
-            reset()
-            return false
-        }
-        val outsideSince = outsideSinceMillis ?: nowMillis.also { outsideSinceMillis = it }
-        return nowMillis - outsideSince >= graceMillis
-    }
-
-    fun reset() {
-        outsideSinceMillis = null
-    }
-}
-
 class MelodyViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: MelodyRepository = DemoMelodyRepository(application)
     private val authRepository by lazy { AuthRepository() }
     private val musicSearchRepository by lazy { MusicSearchRepository() }
-    private val buildingLoungeRepository by lazy { BuildingLoungeRepository() }
-    private val locationLoungeRepository by lazy { com.example.myapplication.data.remote.LocationLoungeRepository() }
-    private val realtimeClient = (application as MelodyApplication).realtimeClient
     private val presenceCoordinator = PresenceSyncCoordinator.get(application)
     private val musicPreviewPlayer = MusicPreviewPlayer(application)
     private val _loginState = MutableStateFlow<LoginUiState>(LoginUiState.Idle)
@@ -161,15 +91,8 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile private var accessToken: String? = null
     private var refreshToken: String? = null
     private var removeAccessTokenListener: (() -> Unit)? = null
-    private var restoredSubLoungeSession = false
-    private var loungeFallbackJob: Job? = null
-    private var loungeSnapshotJob: Job? = null
-    private var latestSubLoungeSnapshotAt: String? = null
-    private var pendingAutoPlaySubLoungeId: String? = null
-    private val loungeExitGraceTracker = LoungeExitGraceTracker()
     private val tokenStore = SecureTokenStore(application)
     private val sessionProfileApi by lazy { ApiClient.createProfileApi() }
-    private val _buildingLoungeState = MutableStateFlow(BuildingLoungeUiState())
     private val _musicSearchState = MutableStateFlow<MusicSearchUiState>(MusicSearchUiState.Idle)
     private val _genreCatalogState = MutableStateFlow(GenreCatalogUiState())
     private var musicSearchJob: Job? = null
@@ -184,7 +107,6 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     val uiState = repository.state
     val loginState = _loginState.asStateFlow()
     val emailAvailabilityState = _emailAvailabilityState.asStateFlow()
-    val buildingLoungeState = _buildingLoungeState.asStateFlow()
     val musicSearchState = _musicSearchState.asStateFlow()
     val genreCatalogState = _genreCatalogState.asStateFlow()
     val previewPlaybackState = musicPreviewPlayer.state
@@ -195,7 +117,6 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch {
                 accessToken = refreshedToken
                 repository.refreshSession(refreshedToken)
-                restoreSubLoungeSession(refreshedToken)
             }
         }
         ApiClient.configureSession(tokenStore) {
@@ -217,13 +138,6 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
                         .onSuccess(::acceptSession)
                         .onFailure(::handleSessionRestoreFailure)
                 }
-            }
-        }
-        viewModelScope.launch {
-            presenceCoordinator.detectedPlayback.collect { playback ->
-                _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                    currentDetectedTrack = playback.track,
-                )
             }
         }
         viewModelScope.launch {
@@ -296,87 +210,6 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
-        viewModelScope.launch {
-            realtimeClient.events.collect { event ->
-                if (event is RealtimeEvent.LocationLoungeUpdated) {
-                    _buildingLoungeState.value.userLocation?.let { location ->
-                        refreshBuildingLounges(location.latitude, location.longitude, location.accuracyMeters)
-                    }
-                    if (event.type in LOCATION_LOUNGE_DETAIL_EVENT_TYPES) {
-                        val token = accessToken
-                        val current = _buildingLoungeState.value
-                        val loungeId = current.enteredLoungeId
-                        if (token != null && loungeId != null) {
-                            locationLoungeRepository.chatRooms(token, loungeId)
-                                .onSuccess { rooms ->
-                                    if (_buildingLoungeState.value.enteredLoungeId == loungeId) {
-                                        _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                                            subLounges = rooms,
-                                        )
-                                    }
-                                }
-                        }
-                        if (current.selectedSubLoungeId != null) {
-                            refreshSelectedSubLounge(silent = true)
-                        }
-                    }
-                }
-                if (event is RealtimeEvent.SubLoungeUpdated &&
-                    event.destination == _buildingLoungeState.value.selectedSubLoungeId
-                        ?.let(RealtimeDestinations::subLounge)
-                ) {
-                    val snapshot = _buildingLoungeState.value.subLoungeSnapshot
-                    if (event.type == "SUB_LOUNGE_DELETED") {
-                        val buildingLoungeId = snapshot?.buildingLoungeId
-                        clearSelectedSubLounge()
-                        if (buildingLoungeId != null) {
-                            val token = accessToken ?: return@collect
-                            val rooms = buildingLoungeRepository.subLounges(
-                                token,
-                                buildingLoungeId,
-                            ).getOrDefault(emptyList())
-                            _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                                subLounges = rooms,
-                                message = "사운드룸이 삭제됐어요.",
-                            )
-                        }
-                        return@collect
-                    }
-                    val reduced = snapshot?.let { SubLoungeEventReducer.reduce(it, event) }
-                    if (reduced != null) {
-                        latestSubLoungeSnapshotAt = event.envelope.timestamp
-                        _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                            subLoungeSnapshot = reduced,
-                        )
-                    } else {
-                        refreshSelectedSubLounge(silent = true)
-                    }
-                }
-            }
-        }
-        viewModelScope.launch {
-            realtimeClient.connectionState.collect { state ->
-                val connection = when (state) {
-                    RealtimeConnectionState.Disconnected -> ConnectionState.DISCONNECTED
-                    is RealtimeConnectionState.Connecting -> ConnectionState.CONNECTING
-                    is RealtimeConnectionState.Connected -> ConnectionState.LIVE
-                    is RealtimeConnectionState.Reconnecting -> ConnectionState.RECONNECTING
-                }
-                _buildingLoungeState.value = _buildingLoungeState.value.copy(realtimeState = connection)
-                loungeFallbackJob?.cancel()
-                loungeFallbackJob = null
-                if (state is RealtimeConnectionState.Connected) {
-                    refreshSelectedSubLounge(silent = true)
-                } else {
-                    loungeFallbackJob = viewModelScope.launch {
-                        while (isActive) {
-                            delay(10_000)
-                            refreshSelectedSubLounge(silent = true)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     fun loadGenreCatalog() {
@@ -406,7 +239,6 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
         refreshToken = response.refreshToken
         tokenStore.save(response.accessToken, response.refreshToken)
         repository.authenticate(response.accessToken)
-        restoreSubLoungeSession(response.accessToken)
         if (response.onboardingComplete) repository.completeOnboarding()
         _loginState.value = LoginUiState.Success(
             response.expiresInSeconds,
@@ -425,7 +257,6 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
                 .onSuccess {
                     accessToken = stored.accessToken
                     repository.authenticate(stored.accessToken)
-                    restoreSubLoungeSession(stored.accessToken)
                     _loginState.value = LoginUiState.Success(
                         expiresInSeconds = 0,
                         onboardingComplete = repository.state.value.isOnboardingComplete,
@@ -518,11 +349,8 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun clearSession() {
-        clearSelectedSubLounge()
         repository.logout()
         accessToken = null
-        restoredSubLoungeSession = false
-        latestSubLoungeSnapshotAt = null
         refreshToken = null
         tokenStore.clear()
         _loginState.value = LoginUiState.Idle
@@ -774,440 +602,9 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     private fun previewFollowKey(title: String, artist: String): String =
         "${title.trim().lowercase()}\u0000${artist.trim().lowercase()}"
 
-    fun refreshBuildingLounges(latitude: Double, longitude: Double, accuracyMeters: Float? = null) {
-        val token = accessToken
-        if (token.isNullOrBlank()) {
-            _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                userLocation = UserMapLocation(latitude, longitude, accuracyMeters),
-                message = "로그인 후 위치 라운지를 확인할 수 있어요."
-            )
-            return
-        }
-        viewModelScope.launch {
-            _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                loading = true,
-                loadFailed = false,
-                userLocation = UserMapLocation(latitude, longitude, accuracyMeters),
-                message = null
-            )
-            locationLoungeRepository.snapshot(token, latitude, longitude)
-                .onSuccess { lounges ->
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        loading = false,
-                        loadFailed = false,
-                        lounges = lounges,
-                        message = if (lounges.isEmpty()) "주변에 생성된 위치 라운지가 없어요." else null
-                    )
-                }
-                .onFailure {
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        loading = false,
-                        loadFailed = true,
-                        lounges = emptyList(),
-                        message = "위치 라운지를 불러오지 못했어요."
-                    )
-                }
-        }
-    }
-
-    fun setBuildingLoungeLocationUnavailable() {
-        _buildingLoungeState.value = _buildingLoungeState.value.copy(
-            loading = false,
-            loadFailed = false,
-            lounges = emptyList(),
-            message = "현재 위치를 가져오지 못했어요. 위치 서비스를 확인하고 다시 시도해 주세요."
-        )
-    }
-
-    fun enterBuildingLounge(loungeId: String) {
-        val token = accessToken ?: return
-        val location = _buildingLoungeState.value.userLocation ?: return
-        viewModelScope.launch {
-            locationLoungeRepository.enter(
-                token,
-                loungeId,
-                location.latitude,
-                location.longitude,
-            ).onSuccess { entry ->
-                loungeExitGraceTracker.reset()
-                _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                    enteredLoungeId = loungeId,
-                    subLounges = entry.rooms,
-                    message = "${entry.lounge.name}에 입장했어요."
-                )
-            }.onFailure {
-                _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                    message = if (it is IllegalStateException) {
-                        "현재 위치가 라운지 반경 밖이에요. 위치를 새로고침해 주세요."
-                    } else {
-                        "라운지 입장을 확인하지 못했어요. 잠시 후 다시 시도해 주세요."
-                    }
-                )
-            }
-        }
-    }
-
-    fun heartbeatBuildingLounge(latitude: Double, longitude: Double, accuracyMeters: Float? = null) {
-        val token = accessToken ?: return
-        val loungeId = _buildingLoungeState.value.enteredLoungeId ?: return
-        viewModelScope.launch {
-            locationLoungeRepository.isInside(token, loungeId, latitude, longitude)
-                .onSuccess { inside ->
-                    if (_buildingLoungeState.value.enteredLoungeId != loungeId) return@onSuccess
-                    val shouldExit = loungeExitGraceTracker.shouldExit(
-                        inside = inside,
-                        nowMillis = android.os.SystemClock.elapsedRealtime(),
-                    )
-                    if (shouldExit) clearSelectedSubLounge()
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        userLocation = UserMapLocation(latitude, longitude, accuracyMeters),
-                        enteredLoungeId = if (shouldExit) null else loungeId,
-                        subLounges = if (shouldExit) emptyList() else _buildingLoungeState.value.subLounges,
-                        selectedSubLoungeId = if (shouldExit) null else _buildingLoungeState.value.selectedSubLoungeId,
-                        subLoungeSnapshot = if (shouldExit) null else _buildingLoungeState.value.subLoungeSnapshot,
-                        message = when {
-                            shouldExit -> "라운지 반경 밖에 1분 이상 머물러 자동 퇴장했어요."
-                            inside -> null
-                            else -> "라운지 반경 밖이에요. 1분 안에 돌아오면 입장이 유지돼요."
-                        },
-                    )
-                }
-                .onFailure {
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        userLocation = UserMapLocation(latitude, longitude, accuracyMeters),
-                        message = "라운지 위치를 다시 확인하지 못했어요.",
-                    )
-                }
-        }
-    }
-
-    fun leaveBuildingLounge() {
-        if (_buildingLoungeState.value.enteredLoungeId == null) return
-        viewModelScope.launch {
-            loungeExitGraceTracker.reset()
-            clearSelectedSubLounge()
-            _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                enteredLoungeId = null,
-                subLounges = emptyList(),
-                selectedSubLoungeId = null,
-                subLoungeSnapshot = null,
-                message = "위치 라운지에서 나왔어요."
-            )
-        }
-    }
-
-    fun createBuildingSubLounge(title: String, style: String?) {
-        val token = accessToken ?: return
-        val loungeId = _buildingLoungeState.value.enteredLoungeId ?: return
-        viewModelScope.launch {
-            locationLoungeRepository.createChatRoom(token, loungeId, title)
-                .onSuccess { created ->
-                    val subLounges = locationLoungeRepository.chatRooms(token, loungeId).getOrDefault(emptyList())
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        subLounges = subLounges,
-                        message = "${created.title}을 만들고 입장했어요."
-                    )
-                    openSubLounge(created.id)
-                }
-                .onFailure {
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(message = "사운드룸을 만들지 못했어요.")
-                }
-        }
-    }
-
-    fun openSubLounge(subLoungeId: String) {
-        val token = accessToken ?: return
-        viewModelScope.launch {
-            _buildingLoungeState.value = _buildingLoungeState.value.copy(detailLoading = true, message = null)
-            locationLoungeRepository.joinChatRoom(token, subLoungeId)
-                .onSuccess { snapshot ->
-                    val previous = _buildingLoungeState.value.selectedSubLoungeId
-                    if (previous != null && previous != subLoungeId) {
-                        realtimeClient.unsubscribeTopic(RealtimeDestinations.subLounge(previous))
-                    }
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        selectedSubLoungeId = subLoungeId,
-                        subLoungeSnapshot = snapshot,
-                        detailLoading = false,
-                    )
-                }
-                .onFailure {
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        detailLoading = false,
-                        message = "사운드룸에 입장하지 못했어요.",
-                    )
-                }
-        }
-    }
-
-    fun leaveSubLounge() {
-        val token = accessToken ?: return
-        val subLoungeId = _buildingLoungeState.value.selectedSubLoungeId ?: return
-        stopMusicPreview()
-        viewModelScope.launch {
-            locationLoungeRepository.leaveChatRoom(token, subLoungeId)
-            clearSelectedSubLounge()
-            _buildingLoungeState.value = _buildingLoungeState.value.copy(message = "사운드룸에서 나왔어요.")
-        }
-    }
-
-    fun sendDetectedTrackToLounge(message: String?) {
-        val token = accessToken ?: return
-        val subLoungeId = _buildingLoungeState.value.selectedSubLoungeId ?: return
-        val playback = presenceCoordinator.detectedPlayback.value
-        val track = playback.track?.takeIf { playback.isPlaying && playback.verifiedInCurrentProcess }
-        if (track == null) {
-            _buildingLoungeState.value = _buildingLoungeState.value.copy(message = "재생 중인 음악을 찾지 못했어요.")
-            return
-        }
-        sendTrackToLounge(track.title, track.artist, message)
-    }
-
-    fun deleteSubLounge() {
-        val token = accessToken ?: return
-        val subLoungeId = _buildingLoungeState.value.selectedSubLoungeId ?: return
-        val buildingLoungeId = _buildingLoungeState.value.subLoungeSnapshot?.buildingLoungeId ?: return
-        viewModelScope.launch {
-            locationLoungeRepository.deleteChatRoom(token, subLoungeId)
-                .onSuccess {
-                    clearSelectedSubLounge()
-                    val rooms = locationLoungeRepository.chatRooms(token, buildingLoungeId)
-                        .getOrDefault(emptyList())
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        subLounges = rooms,
-                        message = "사운드룸을 삭제했어요.",
-                    )
-                }
-                .onFailure {
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        message = "사운드룸을 삭제하지 못했어요.",
-                    )
-                }
-        }
-    }
-
-    fun searchLoungeTracks(query: String) {
-        val token = accessToken ?: return
-        val normalized = query.trim()
-        if (normalized.length < 2) {
-            _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                trackSearchResults = emptyList(),
-                message = "검색어를 2자 이상 입력해 주세요.",
-            )
-            return
-        }
-        viewModelScope.launch {
-            _buildingLoungeState.value = _buildingLoungeState.value.copy(trackSearchLoading = true, message = null)
-            runCatching {
-                val serverResults = buildingLoungeRepository.searchMusic(token, normalized).getOrNull()
-                if (!serverResults.isNullOrEmpty()) {
-                    serverResults
-                } else {
-                    musicSearchRepository.search(normalized).map { track ->
-                        LoungeMusicSearchResultDto(
-                            id = track.id.toString(),
-                            title = track.title,
-                            artistName = track.artist,
-                            artworkUrl = track.artworkUrl,
-                            storeUrl = track.appleMusicUrl,
-                        )
-                    }
-                }
-            }
-                .onSuccess { results ->
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        trackSearchLoading = false,
-                        trackSearchResults = results,
-                        message = if (results.isEmpty()) "검색 결과가 없어요." else null,
-                    )
-                }
-                .onFailure {
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        trackSearchLoading = false,
-                        trackSearchResults = emptyList(),
-                        message = "노래를 검색하지 못했어요.",
-                    )
-                }
-        }
-    }
-
-    fun sendSearchedTrackToLounge(track: LoungeMusicSearchResultDto) {
-        sendTrackToLounge(track.title, track.artistName, null)
-    }
-
-    private fun sendTrackToLounge(trackTitle: String, artistName: String, message: String?) {
-        val token = accessToken ?: return
-        val subLoungeId = _buildingLoungeState.value.selectedSubLoungeId ?: return
-        viewModelScope.launch {
-            _buildingLoungeState.value = _buildingLoungeState.value.copy(cardSubmitting = true, message = null)
-            locationLoungeRepository.addCard(
-                token,
-                subLoungeId,
-                CreateLoungeCardRequestDto(
-                    clientCardId = UUID.randomUUID().toString(),
-                    trackTitle = trackTitle,
-                    artistName = artistName,
-                    message = message,
-                ),
-            ).onSuccess { createdCard ->
-                _buildingLoungeState.value = _buildingLoungeState.value.let { current ->
-                    val snapshot = current.subLoungeSnapshot
-                    current.copy(
-                        cardSubmitting = false,
-                        trackSearchResults = emptyList(),
-                        subLoungeSnapshot = snapshot?.copy(
-                            cards = (snapshot.cards.filterNot { it.id == createdCard.id } + createdCard),
-                        ),
-                        message = "추천 음악을 등록했어요.",
-                    )
-                }
-                refreshSelectedSubLounge(silent = true)
-            }.onFailure {
-                _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                    cardSubmitting = false,
-                    message = "추천 카드를 보내지 못했어요.",
-                )
-            }
-        }
-    }
-
-    fun deleteLoungeCard(cardId: String) {
-        val token = accessToken ?: return
-        viewModelScope.launch {
-            locationLoungeRepository.deleteCard(token, cardId)
-                .onSuccess { refreshSelectedSubLounge(silent = true) }
-                .onFailure {
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(message = "추천 카드를 삭제하지 못했어요.")
-                }
-        }
-    }
-
-    fun reactToLoungeCard(cardId: String, reactionType: String = "LIKE") {
-        val token = accessToken ?: return
-        viewModelScope.launch {
-            locationLoungeRepository.reactToCard(token, cardId, reactionType)
-                .onSuccess { refreshSelectedSubLounge(silent = true) }
-                .onFailure {
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(message = "리액션을 반영하지 못했어요.")
-                }
-        }
-    }
-
-    fun voteInSubLounge(targetKey: String) {
-        val token = accessToken ?: return
-        val subLoungeId = _buildingLoungeState.value.selectedSubLoungeId ?: return
-        viewModelScope.launch {
-            buildingLoungeRepository.vote(token, subLoungeId, targetKey)
-                .onSuccess { refreshSelectedSubLounge(silent = true) }
-                .onFailure {
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(message = "투표를 반영하지 못했어요.")
-                }
-        }
-    }
-
-    fun refreshSubLounge() = refreshSelectedSubLounge(silent = false)
-
-    private fun refreshSelectedSubLounge(silent: Boolean) {
-        val token = accessToken ?: return
-        val subLoungeId = _buildingLoungeState.value.selectedSubLoungeId ?: return
-        val loungeId = _buildingLoungeState.value.enteredLoungeId ?: return
-        loungeSnapshotJob?.cancel()
-        loungeSnapshotJob = viewModelScope.launch {
-            if (silent) delay(80)
-            if (!silent) {
-                _buildingLoungeState.value = _buildingLoungeState.value.copy(detailLoading = true)
-            }
-            locationLoungeRepository.roomSnapshot(token, loungeId, subLoungeId)
-                .onSuccess { snapshot ->
-                    if (_buildingLoungeState.value.selectedSubLoungeId != subLoungeId) return@onSuccess
-                    if (latestSubLoungeSnapshotAt?.let { snapshot.generatedAt < it } == true) return@onSuccess
-                    latestSubLoungeSnapshotAt = snapshot.generatedAt
-                    val shouldAutoPlay = pendingAutoPlaySubLoungeId == subLoungeId
-                    if (shouldAutoPlay) pendingAutoPlaySubLoungeId = null
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        detailLoading = false,
-                        subLoungeSnapshot = snapshot,
-                    )
-                    if (shouldAutoPlay) playLatestLoungeRecommendation(snapshot)
-                }
-                .onFailure {
-                    if (_buildingLoungeState.value.selectedSubLoungeId == subLoungeId) {
-                        if (pendingAutoPlaySubLoungeId == subLoungeId) pendingAutoPlaySubLoungeId = null
-                        _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                            detailLoading = false,
-                            message = "라운지 상태를 불러오지 못했어요.",
-                        )
-                    }
-                }
-        }
-    }
-
-    private fun clearSelectedSubLounge() {
-        stopMusicPreview()
-        _buildingLoungeState.value.selectedSubLoungeId?.let { id ->
-            realtimeClient.unsubscribeTopic(RealtimeDestinations.subLounge(id))
-            presenceCoordinator.deactivateSubLounge(id)
-        }
-        _buildingLoungeState.value = _buildingLoungeState.value.copy(
-            selectedSubLoungeId = null,
-            subLoungeSnapshot = null,
-            detailLoading = false,
-            trackSearchLoading = false,
-            cardSubmitting = false,
-            trackSearchResults = emptyList(),
-        )
-        latestSubLoungeSnapshotAt = null
-        pendingAutoPlaySubLoungeId = null
-    }
-
-    private fun playLatestLoungeRecommendation(snapshot: SubLoungeSnapshotDto) {
-        snapshot.cards.latestRecommendation()?.let { card ->
-            playMusicPreview(title = card.trackTitle, artist = card.artistName)
-        }
-    }
-
-    fun createLocationLounge() {
-        val token = accessToken ?: return
-        val location = _buildingLoungeState.value.userLocation ?: return
-        viewModelScope.launch {
-            locationLoungeRepository.create(token)
-                .onSuccess {
-                    refreshBuildingLounges(location.latitude, location.longitude, location.accuracyMeters)
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(message = "현재 위치에 라운지를 만들었어요.")
-                }
-                .onFailure { error ->
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        message = locationLoungeErrorMessage(error, "라운지를 만들지 못했어요."),
-                    )
-                }
-        }
-    }
-
-    private fun restoreSubLoungeSession(token: String) {
-        if (restoredSubLoungeSession) return
-        restoredSubLoungeSession = true
-        viewModelScope.launch {
-            locationLoungeRepository.activeChatRoom(token)
-                .onSuccess { snapshot ->
-                    snapshot ?: return@onSuccess
-                    latestSubLoungeSnapshotAt = snapshot.generatedAt
-                    val rooms = locationLoungeRepository.chatRooms(token, snapshot.buildingLoungeId)
-                        .getOrDefault(emptyList())
-                    _buildingLoungeState.value = _buildingLoungeState.value.copy(
-                        enteredLoungeId = snapshot.buildingLoungeId,
-                        subLounges = rooms,
-                        selectedSubLoungeId = snapshot.id,
-                        subLoungeSnapshot = snapshot,
-                    )
-                }
-        }
-    }
-
     fun clearFeedback() = repository.clearFeedback()
 
     override fun onCleared() {
-        loungeFallbackJob?.cancel()
-        loungeSnapshotJob?.cancel()
         removeAccessTokenListener?.invoke()
         removeAccessTokenListener = null
         musicPreviewPlayer.release()
@@ -1251,25 +648,6 @@ private fun String.usesDifferentWritingSystemFrom(other: String): Boolean {
     fun String.hasNonLatinLetter() = any { it.isLetter() && it !in 'A'..'Z' && it !in 'a'..'z' }
     return (hasLatinLetter() && other.hasNonLatinLetter()) ||
         (hasNonLatinLetter() && other.hasLatinLetter())
-}
-
-internal fun List<LoungeRecommendationCardDto>.latestRecommendation(): LoungeRecommendationCardDto? =
-    maxWithOrNull(compareBy<LoungeRecommendationCardDto>({ it.createdAt }, { it.id }))
-
-internal fun locationLoungeErrorMessage(error: Throwable, fallback: String): String = when {
-    error is IOException || error.cause is IOException ->
-        "네트워크에 연결할 수 없어요. 연결 상태를 확인하고 다시 시도해 주세요."
-    error is HttpException && error.code() == 409 ->
-        "다른 라운지 반경 안에서는 새 라운지를 만들 수 없어요."
-    error is HttpException && error.code() == 401 ->
-        "로그인 세션이 만료됐어요. 다시 로그인해 주세요."
-    error is HttpException && error.code() == 404 ->
-        "배포 서버가 새 라운지 기능을 아직 지원하지 않아요."
-    error is HttpException && error.code() == 429 ->
-        "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
-    error is HttpException && error.code() >= 500 ->
-        "서버 오류로 라운지를 처리하지 못했어요. 잠시 후 다시 시도해 주세요."
-    else -> fallback
 }
 
 private fun String.normalizedMusicIdentity(): String =

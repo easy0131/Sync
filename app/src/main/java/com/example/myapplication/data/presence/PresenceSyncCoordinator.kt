@@ -7,8 +7,6 @@ import com.example.myapplication.data.remote.ApiClient
 import com.example.myapplication.data.remote.MusicUpdateRequest
 import com.example.myapplication.data.remote.MusicSearchRepository
 import com.example.myapplication.data.remote.NearbyApi
-import com.example.myapplication.data.remote.BuildingLoungeApi
-import com.example.myapplication.data.remote.UpdateLoungeListeningRequestDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,7 +45,6 @@ data class DetectedPlaybackState(
 class PresenceSyncCoordinator private constructor(
     context: Context,
     private val nearbyApi: NearbyApi = ApiClient.createNearbyApi(),
-    private val buildingLoungeApi: BuildingLoungeApi = ApiClient.createBuildingLoungeApi(),
 ) {
     private val applicationContext = context.applicationContext
     private val preferences = applicationContext.getSharedPreferences(
@@ -69,8 +66,6 @@ class PresenceSyncCoordinator private constructor(
     @Volatile
     private var lastSyncedFingerprint: String? = null
 
-    @Volatile
-    private var activeSubLoungeId: String? = null
 
     private var artworkLookupJob: Job? = null
     private var artworkLookupKey: String? = null
@@ -95,7 +90,6 @@ class PresenceSyncCoordinator private constructor(
 
     fun onSessionCleared() {
         accessToken = null
-        activeSubLoungeId = null
         lastSyncedFingerprint = null
         listeningInsightsCollector.setEnabled(false)
         syncSignals.trySend(Unit)
@@ -192,31 +186,6 @@ class PresenceSyncCoordinator private constructor(
         }
     }
 
-    fun activateSubLounge(subLoungeId: String) {
-        if (activeSubLoungeId == subLoungeId) return
-        activeSubLoungeId = subLoungeId
-        lastSyncedFingerprint = null
-        scheduleLatestSync(force = true)
-    }
-
-    fun deactivateSubLounge(subLoungeId: String) {
-        if (activeSubLoungeId != subLoungeId) return
-        val token = accessToken
-        activeSubLoungeId = null
-        lastSyncedFingerprint = null
-        if (token != null) {
-            scope.launch {
-                runCatching {
-                    buildingLoungeApi.updateListening(
-                        "Bearer $token",
-                        subLoungeId,
-                        UpdateLoungeListeningRequestDto(isPlaying = false),
-                    )
-                }
-            }
-        }
-    }
-
     private fun updatePlayback(playback: DetectedPlaybackState) {
         listeningInsightsCollector.onPlayback(playback)
         persist(playback)
@@ -250,17 +219,6 @@ class PresenceSyncCoordinator private constructor(
                     authorization = "Bearer $token",
                     request = request,
                 )
-                activeSubLoungeId?.let { subLoungeId ->
-                    buildingLoungeApi.updateListening(
-                        authorization = "Bearer $token",
-                        subLoungeId = subLoungeId,
-                        request = UpdateLoungeListeningRequestDto(
-                            trackTitle = request.title,
-                            artistName = request.artist,
-                            isPlaying = request.isPlaying,
-                        ),
-                    )
-                }
             }
 
             if (accessToken != token) continue
@@ -347,7 +305,7 @@ class PresenceSyncCoordinator private constructor(
         "${track?.title.orEmpty()}\u001F${track?.artist.orEmpty()}\u001F${track?.album.orEmpty()}\u001F" +
             "${track?.artworkUrl.orEmpty()}\u001F${track?.platform.orEmpty()}\u001F${artworkUrl.orEmpty()}\u001F" +
             "${durationMs ?: -1}\u001F${positionMs ?: -1}\u001F" +
-            "${sourcePackage.orEmpty()}\u001F$isPlaying\u001F$verifiedInCurrentProcess\u001F${activeSubLoungeId.orEmpty()}"
+            "${sourcePackage.orEmpty()}\u001F$isPlaying\u001F$verifiedInCurrentProcess"
 
     companion object {
         const val PREFERENCES_NAME = "melody_bubble_now_playing_fallback"
