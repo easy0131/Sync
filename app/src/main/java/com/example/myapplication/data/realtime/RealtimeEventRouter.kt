@@ -113,10 +113,12 @@ class RealtimeEventRouter(
     private fun decodePopularTracks(payload: JsonElement): PopularTracksUpdatedPayload {
         require(payload.isJsonObject) { "POPULAR_TRACKS_UPDATED payload must be an object" }
         val tracksElement = payload.asJsonObject.get("tracks")
-        if (tracksElement == null || tracksElement.isJsonNull) return PopularTracksUpdatedPayload()
+        val radiusMeters = payload.asJsonObject.get("radiusMeters")?.takeUnless { it.isJsonNull }?.asInt
+        if (tracksElement == null || tracksElement.isJsonNull) return PopularTracksUpdatedPayload(radiusMeters = radiusMeters)
         require(tracksElement.isJsonArray) { "tracks must be an array" }
         return PopularTracksUpdatedPayload(
             tracks = tracksElement.asJsonArray.map { decode(it, PopularTrackPayload::class.java) },
+            radiusMeters = radiusMeters,
         )
     }
 

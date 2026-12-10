@@ -18,8 +18,8 @@ object AndroidRangingMapper {
         val distanceMeasurement = data.distance ?: return null
         val distance = distanceMeasurement.measurement
         val proximity = when {
-            distance <= 10.0 -> Proximity.WITHIN_10M
-            distance <= 20.0 -> Proximity.WITHIN_20M
+            distance <= 10.0 -> Proximity.WITHIN_100M
+            distance <= 20.0 -> Proximity.WITHIN_100M
             else -> return null
         }
         val confidence = if (

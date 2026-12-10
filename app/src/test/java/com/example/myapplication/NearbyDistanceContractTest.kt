@@ -33,39 +33,39 @@ import org.junit.Test
 class NearbyDistanceContractTest {
     @Test
     fun wireContractSupportsNewBandsAndOneReleaseOfLegacyValues() {
-        assertEquals(Proximity.WITHIN_10M, Proximity.fromWire("WITHIN_5M"))
-        assertEquals(Proximity.WITHIN_10M, Proximity.fromWire("WITHIN_10M"))
-        assertEquals(Proximity.WITHIN_20M, Proximity.fromWire("WITHIN_15M"))
-        assertEquals(Proximity.WITHIN_20M, Proximity.fromWire("WITHIN_20M"))
-        assertEquals(Proximity.WITHIN_10M, Proximity.fromWire("VERY_CLOSE"))
-        assertEquals(Proximity.WITHIN_10M, Proximity.fromWire("CLOSE"))
-        assertEquals(Proximity.WITHIN_20M, Proximity.fromWire("AROUND"))
+        assertEquals(Proximity.WITHIN_100M, Proximity.fromWire("WITHIN_5M"))
+        assertEquals(Proximity.WITHIN_100M, Proximity.fromWire("WITHIN_10M"))
+        assertEquals(Proximity.WITHIN_100M, Proximity.fromWire("WITHIN_15M"))
+        assertEquals(Proximity.WITHIN_100M, Proximity.fromWire("WITHIN_20M"))
+        assertEquals(Proximity.WITHIN_100M, Proximity.fromWire("VERY_CLOSE"))
+        assertEquals(Proximity.WITHIN_100M, Proximity.fromWire("CLOSE"))
+        assertEquals(Proximity.WITHIN_100M, Proximity.fromWire("AROUND"))
     }
 
     @Test
-    fun ringsUseTenAndTwentyMetersAndAbstractDotsStayInsideTheirAnnulus() {
+    fun ringsUseHundredAndFiveHundredMetersAndAbstractDotsStayInsideTheirAnnulus() {
         assertEquals(listOf(0.22f, 0.44f), NearbyRingFractions)
-        assertTrue(abstractDisplayPosition("mint", Proximity.WITHIN_10M).radiusFromCenter() in 0.05f..0.20f)
-        assertTrue(abstractDisplayPosition("mint", Proximity.WITHIN_20M).radiusFromCenter() in 0.27f..0.41f)
+        assertTrue(abstractDisplayPosition("mint", Proximity.WITHIN_100M).radiusFromCenter() in 0.03f..0.12f)
+        assertTrue(abstractDisplayPosition("mint", Proximity.WITHIN_500M).radiusFromCenter() in 0.18f..0.28f)
     }
 
     @Test
     fun existingBubbleNeedsTwoMatchingSnapshotsBeforeChangingRings() {
         val stabilizer = NearbyProximityStabilizer(
             positionForBand = { _, proximity ->
-                if (proximity == Proximity.WITHIN_10M) DisplayPosition(0.55f, 0.5f)
+                if (proximity == Proximity.WITHIN_100M) DisplayPosition(0.55f, 0.5f)
                 else DisplayPosition(0.80f, 0.5f)
             },
         )
-        val current = listOf(listener(Proximity.WITHIN_10M, DisplayPosition(0.55f, 0.5f)))
-        val incoming = listOf(listener(Proximity.WITHIN_20M, DisplayPosition(0.80f, 0.5f)))
+        val current = listOf(listener(Proximity.WITHIN_100M, DisplayPosition(0.55f, 0.5f)))
+        val incoming = listOf(listener(Proximity.WITHIN_500M, DisplayPosition(0.80f, 0.5f)))
 
         val first = stabilizer.stabilize(current, incoming)
         val second = stabilizer.stabilize(first, incoming)
 
-        assertEquals(Proximity.WITHIN_10M, first.single().proximity)
+        assertEquals(Proximity.WITHIN_100M, first.single().proximity)
         assertEquals(current.single().displayPosition, first.single().displayPosition)
-        assertEquals(Proximity.WITHIN_20M, second.single().proximity)
+        assertEquals(Proximity.WITHIN_500M, second.single().proximity)
         assertEquals(incoming.single().displayPosition, second.single().displayPosition)
     }
 
@@ -77,11 +77,11 @@ class NearbyDistanceContractTest {
         )
         val initial = stabilizer.stabilize(
             current = emptyList(),
-            incoming = listOf(listener(Proximity.WITHIN_10M, DisplayPosition(0.51f, 0.5f))),
+            incoming = listOf(listener(Proximity.WITHIN_100M, DisplayPosition(0.51f, 0.5f))),
         )
         val refreshed = stabilizer.stabilize(
             current = initial,
-            incoming = listOf(listener(Proximity.WITHIN_10M, DisplayPosition(0.69f, 0.5f))),
+            incoming = listOf(listener(Proximity.WITHIN_100M, DisplayPosition(0.69f, 0.5f))),
         )
 
         assertEquals(DisplayPosition(0.60f, 0.5f), refreshed.single().displayPosition)
@@ -90,14 +90,14 @@ class NearbyDistanceContractTest {
     @Test
     fun lowConfidenceDistanceDoesNotMoveAnExistingBubble() {
         val stabilizer = NearbyProximityStabilizer(confirmationsRequired = 1)
-        val current = listOf(listener(Proximity.WITHIN_10M, DisplayPosition(0.55f, 0.5f)))
-        val noisy = listener(Proximity.WITHIN_20M, DisplayPosition(0.85f, 0.5f)).copy(
+        val current = listOf(listener(Proximity.WITHIN_100M, DisplayPosition(0.55f, 0.5f)))
+        val noisy = listener(Proximity.WITHIN_500M, DisplayPosition(0.85f, 0.5f)).copy(
             proximityConfidence = NearbyProximityConfidence.LOW,
         )
 
         val result = stabilizer.stabilize(current, listOf(noisy)).single()
 
-        assertEquals(Proximity.WITHIN_10M, result.proximity)
+        assertEquals(Proximity.WITHIN_100M, result.proximity)
         assertEquals(current.single().displayPosition, result.displayPosition)
     }
 
@@ -109,7 +109,7 @@ class NearbyDistanceContractTest {
             missingRetentionMillis = 15_000L,
             nowMillis = { now },
         )
-        val current = listOf(listener(Proximity.WITHIN_10M, DisplayPosition(0.55f, 0.5f)))
+        val current = listOf(listener(Proximity.WITHIN_100M, DisplayPosition(0.55f, 0.5f)))
 
         assertEquals(current, stabilizer.stabilize(current, emptyList()))
         now += 14_999L
@@ -128,7 +128,7 @@ class NearbyDistanceContractTest {
             missingRetentionMillis = 15_000L,
             nowMillis = { now },
         )
-        val current = listOf(listener(Proximity.WITHIN_10M, DisplayPosition(0.55f, 0.5f)))
+        val current = listOf(listener(Proximity.WITHIN_100M, DisplayPosition(0.55f, 0.5f)))
 
         stabilizer.stabilize(current, emptyList())
         now += 10_000L
@@ -144,7 +144,7 @@ class NearbyDistanceContractTest {
             confirmationsRequired = 1,
             missingRetentionMillis = 15_000L,
         )
-        val current = listOf(listener(Proximity.WITHIN_10M, DisplayPosition(0.55f, 0.5f)))
+        val current = listOf(listener(Proximity.WITHIN_100M, DisplayPosition(0.55f, 0.5f)))
 
         stabilizer.stabilize(current, emptyList())
         val withoutDeparted = stabilizer.remove(current, listOf(current.single().nearbyHandle))
@@ -241,16 +241,16 @@ class NearbyDistanceContractTest {
             outer.add("outer", -83, it.toLong())
         }
 
-        assertEquals(Proximity.WITHIN_10M, near.add("near", -65, 6L)?.proximity)
-        assertEquals(Proximity.WITHIN_10M, middle.add("middle", -78, 6L)?.proximity)
-        assertEquals(Proximity.WITHIN_20M, outer.add("outer", -83, 6L)?.proximity)
+        assertEquals(Proximity.WITHIN_100M, near.add("near", -65, 6L)?.proximity)
+        assertEquals(Proximity.WITHIN_100M, middle.add("middle", -78, 6L)?.proximity)
+        assertEquals(Proximity.WITHIN_100M, outer.add("outer", -83, 6L)?.proximity)
     }
 
     @Test
-    fun mapZoomsWhenEveryoneIsInsideTenMetersAndSeparatesOverlaps() {
+    fun mapZoomsWhenEveryoneIsInsideOneHundredMetersAndSeparatesOverlaps() {
         val listeners = listOf(
-            listener(Proximity.WITHIN_10M, DisplayPosition(0.53f, 0.50f), "one"),
-            listener(Proximity.WITHIN_10M, DisplayPosition(0.54f, 0.50f), "two"),
+            listener(Proximity.WITHIN_100M, DisplayPosition(0.53f, 0.50f), "one"),
+            listener(Proximity.WITHIN_100M, DisplayPosition(0.54f, 0.50f), "two"),
         )
 
         assertTrue(shouldZoomNearbyMap(listeners))
@@ -263,10 +263,10 @@ class NearbyDistanceContractTest {
     @Test
     fun fullMapSeparatesOverlappingListeners() {
         val listeners = listOf(
-            listener(Proximity.WITHIN_10M, DisplayPosition(0.50f, 0.50f), "one"),
-            listener(Proximity.WITHIN_10M, DisplayPosition(0.54f, 0.50f), "two"),
-            listener(Proximity.WITHIN_10M, DisplayPosition(0.58f, 0.50f), "three"),
-            listener(Proximity.WITHIN_20M, DisplayPosition(0.85f, 0.50f), "outer"),
+            listener(Proximity.WITHIN_100M, DisplayPosition(0.50f, 0.50f), "one"),
+            listener(Proximity.WITHIN_100M, DisplayPosition(0.54f, 0.50f), "two"),
+            listener(Proximity.WITHIN_100M, DisplayPosition(0.58f, 0.50f), "three"),
+            listener(Proximity.WITHIN_500M, DisplayPosition(0.85f, 0.50f), "outer"),
         )
 
         assertFalse(shouldZoomNearbyMap(listeners))
@@ -282,9 +282,9 @@ class NearbyDistanceContractTest {
 
     @Test
     fun rotatingBeaconKeepsTheNewestMeasuredCandidateForTheSameUser() {
-        val base = listener(Proximity.WITHIN_10M, DisplayPosition(0.55f, 0.5f))
+        val base = listener(Proximity.WITHIN_100M, DisplayPosition(0.55f, 0.5f))
         val measured = base.copy(
-            proximity = Proximity.WITHIN_10M,
+            proximity = Proximity.WITHIN_100M,
             displayPosition = DisplayPosition(0.7f, 0.5f),
             isDirectlyDetected = true,
         )
@@ -296,7 +296,7 @@ class NearbyDistanceContractTest {
                     measured,
                     PeerProximityMeasurement(
                         beaconId = "new",
-                        proximity = Proximity.WITHIN_10M,
+                        proximity = Proximity.WITHIN_100M,
                         confidence = NearbyProximityConfidence.HIGH,
                         method = NearbyMeasurementMethod.BLUETOOTH,
                         observedAtEpochMillis = 2_000L,
@@ -306,12 +306,12 @@ class NearbyDistanceContractTest {
             currentByHandle = emptyMap(),
         )
 
-        assertEquals(Proximity.WITHIN_10M, result.getValue(base.nearbyHandle).proximity)
+        assertEquals(Proximity.WITHIN_100M, result.getValue(base.nearbyHandle).proximity)
     }
 
     @Test
     fun directMeasurementKeepsThePinnedPointWhileItStaysInTheSameBand() {
-        val current = listener(Proximity.WITHIN_10M, DisplayPosition(0.55f, 0.5f))
+        val current = listener(Proximity.WITHIN_100M, DisplayPosition(0.55f, 0.5f))
         val refreshed = current.copy(
             displayPosition = DisplayPosition(0.70f, 0.5f),
             isDirectlyDetected = true,
@@ -329,7 +329,7 @@ class NearbyDistanceContractTest {
     fun staleDirectProfileCannotRollBackRealtimeMusic() {
         val newTrack = Track("new", "New Song", "Artist", platform = "REMOTE")
         val oldTrack = Track("old", "Old Song", "Artist", platform = "REMOTE")
-        val current = listener(Proximity.WITHIN_10M, DisplayPosition(0.55f, 0.5f)).copy(
+        val current = listener(Proximity.WITHIN_100M, DisplayPosition(0.55f, 0.5f)).copy(
             isPlaying = true,
             currentTrack = newTrack,
         )
@@ -351,7 +351,7 @@ class NearbyDistanceContractTest {
     @Test
     fun sameProfileWithRotatedSessionHandlesRendersOnlyAuthoritativeUser() {
         val oldSession = listener(
-            Proximity.WITHIN_10M,
+            Proximity.WITHIN_100M,
             DisplayPosition(0.55f, 0.5f),
             "session-old",
         ).copy(profileHandle = "SameUser")
@@ -373,7 +373,7 @@ class NearbyDistanceContractTest {
     fun rotatedDirectHandleKeepsCurrentMusicByProfileIdentity() {
         val currentTrack = Track("new", "Current Song", "Artist", platform = "REMOTE")
         val current = listener(
-            Proximity.WITHIN_10M,
+            Proximity.WITHIN_100M,
             DisplayPosition(0.55f, 0.5f),
             "location-session",
         ).copy(
@@ -400,9 +400,9 @@ class NearbyDistanceContractTest {
 
     @Test
     fun lowConfidenceDirectBandDoesNotMoveAnExistingUser() {
-        val current = listener(Proximity.WITHIN_10M, DisplayPosition(0.55f, 0.5f))
+        val current = listener(Proximity.WITHIN_100M, DisplayPosition(0.55f, 0.5f))
         val noisy = current.copy(
-            proximity = Proximity.WITHIN_20M,
+            proximity = Proximity.WITHIN_500M,
             proximityConfidence = NearbyProximityConfidence.LOW,
             displayPosition = DisplayPosition(0.85f, 0.5f),
             isDirectlyDetected = true,
@@ -414,7 +414,7 @@ class NearbyDistanceContractTest {
                     noisy,
                     PeerProximityMeasurement(
                         beaconId = "beacon",
-                        proximity = Proximity.WITHIN_20M,
+                        proximity = Proximity.WITHIN_500M,
                         confidence = NearbyProximityConfidence.LOW,
                         method = NearbyMeasurementMethod.BLUETOOTH,
                         observedAtEpochMillis = 2_000L,

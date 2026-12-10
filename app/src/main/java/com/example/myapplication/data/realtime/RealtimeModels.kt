@@ -99,6 +99,7 @@ data class PopularTrackPayload(
 
 data class PopularTracksUpdatedPayload(
     val tracks: List<PopularTrackPayload> = emptyList(),
+    val radiusMeters: Int? = null,
 )
 
 /**

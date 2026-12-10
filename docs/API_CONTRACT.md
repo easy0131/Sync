@@ -193,10 +193,16 @@ PUT /api/v1/me/presence-settings
 `profile-curation`은 대표곡·최애 아티스트를 각각 최대 3개까지 순서대로 저장합니다. 요청의 `profileRevision`이 서버와 다르면 `409 Conflict`를 반환합니다. `profile-privacy`는 현재 음악과 청취 분석의 공개 범위를 독립적으로 저장하며 서버가 수신자별로 집행합니다.
 
 Presence 설정은 `discoverabilityScope`(`NEARBY`, `MUTUALS`, `HIDDEN`),
-`musicVisibility`(`TITLE_ARTIST`, `MUTUALS`, `HIDDEN`), 고정된 `discoveryRadiusMeters`(`15`),
-`allowReactions`를 저장합니다. 서버 주변 검색은 15m 하드캡과 상대의 공개 범위를 함께 집행합니다.
-주변 응답은 정확한 거리가 아니라 `WITHIN_5M`, `WITHIN_10M`, `WITHIN_15M` 구간만 제공하며,
+`musicVisibility`(`TITLE_ARTIST`, `MUTUALS`, `HIDDEN`), `discoveryRadiusMeters`(`500` 또는 `1000`, 기본 `500`),
+`allowReactions`를 저장합니다. 서버는 선택한 반경과 상대의 공개 범위를 함께 집행합니다.
+주변 응답은 `WITHIN_100M`, `WITHIN_500M`, `WITHIN_1000M` 거리 구간만 제공하며,
 `displayPosition`의 각도는 실제 방위와 무관한 익명 handle 기반 가상 값입니다.
+
+`PUT /api/v1/me/presence-settings/radius`에 `{"discoveryRadiusMeters":1000}`을 보내면 탐색 반경만 변경합니다.
+다른 공개 설정은 유지하며 `500`으로 기본 범위에 돌아올 수 있습니다. 응답은 현재 Presence 설정입니다.
+앱은 정상 조회 결과가 3명 미만일 때 1km 확장 버튼을 표시하고 자동으로 반경을 넓히지 않습니다.
+반경을 바꾼 뒤 목록과 인기 음악을 다시 조회하며, 이전 반경으로 요청했던 늦은 응답은 적용하지 않습니다.
+`POPULAR_TRACKS_UPDATED` payload에도 `radiusMeters`가 포함되어 이전 반경의 이벤트를 구분합니다.
 
 ```json
 {

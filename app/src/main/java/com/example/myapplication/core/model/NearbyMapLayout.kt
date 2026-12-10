@@ -14,17 +14,19 @@ data class NearbyMapMarker(
 }
 
 fun shouldZoomNearbyMap(listeners: List<NearbyListener>): Boolean =
-    listeners.isNotEmpty() && listeners.all { it.proximity == Proximity.WITHIN_10M }
+    listeners.isNotEmpty() && listeners.all { it.proximity == Proximity.WITHIN_100M }
 
 fun nearbyMapMarkers(
     listeners: List<NearbyListener>,
     zoomed: Boolean = shouldZoomNearbyMap(listeners),
     minimumDistance: Float = 0.16f,
+    radiusMeters: Int = DEFAULT_NEARBY_RADIUS_METERS,
 ): List<NearbyMapMarker> {
     val placed = mutableListOf<DisplayPosition>()
-    return listeners.sortedBy(NearbyListener::nearbyHandle).map { listener ->
-        val desired = listener.mapPosition(zoomed)
-        val candidates = listOf(desired) + placementCandidates(listener, zoomed)
+    return listeners.sortedWith(compareBy<NearbyListener> { it.proximity.ordinal }.thenBy { it.nearbyHandle }).map { listener ->
+        val scale = if (zoomed) 1f else nearbyMapScale(radiusMeters)
+        val desired = listener.mapPosition(zoomed).scaled(scale)
+        val candidates = listOf(desired) + placementCandidates(listener, zoomed).map { it.scaled(scale) }
         val position = candidates.firstOrNull { candidate ->
             placed.all { it.distanceTo(candidate) >= minimumDistance }
         } ?: candidates.maxBy { candidate ->
@@ -38,8 +40,9 @@ fun nearbyMapMarkers(
 private fun placementCandidates(listener: NearbyListener, zoomed: Boolean): List<DisplayPosition> {
     val radii = when {
         zoomed -> listOf(0.14f, 0.27f, 0.40f)
-        listener.proximity == Proximity.WITHIN_10M -> listOf(0.09f, 0.19f)
-        else -> listOf(0.29f, 0.40f)
+        listener.proximity == Proximity.WITHIN_100M -> listOf(0.05f, 0.11f)
+        listener.proximity == Proximity.WITHIN_500M -> listOf(0.20f, 0.27f)
+        else -> listOf(0.36f, 0.40f)
     }
     val angleOffset = ((listener.nearbyHandle.hashCode().toUInt().toLong() % 360L) * PI / 180.0)
     return radii.flatMapIndexed { ringIndex, radius ->
@@ -55,7 +58,7 @@ private fun placementCandidates(listener: NearbyListener, zoomed: Boolean): List
 }
 
 private fun NearbyListener.mapPosition(zoomed: Boolean): DisplayPosition {
-    if (!zoomed || proximity != Proximity.WITHIN_10M) return displayPosition
+    if (!zoomed || proximity != Proximity.WITHIN_100M) return displayPosition
     val dx = displayPosition.x - 0.5f
     val dy = displayPosition.y - 0.5f
     return DisplayPosition(
@@ -70,4 +73,9 @@ private fun DisplayPosition.distanceTo(other: DisplayPosition): Float {
     return sqrt(dx * dx + dy * dy)
 }
 
-private const val NEARBY_INNER_ZOOM_SCALE = 2f
+private const val NEARBY_INNER_ZOOM_SCALE = 0.44f / 0.15f
+
+private fun DisplayPosition.scaled(scale: Float) = DisplayPosition(
+    x = 0.5f + (x - 0.5f) * scale,
+    y = 0.5f + (y - 0.5f) * scale,
+)

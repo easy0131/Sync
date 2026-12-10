@@ -572,6 +572,7 @@ private fun MainShell(
     when (state.selectedTab) {
             MainTab.HOME -> HomeScreen(
                 state = state,
+                onRadiusChange = viewModel::updateDiscoveryRadius,
                 modifier = contentModifier,
                 onStartSharing = onStartSharing,
                 onStopSharing = onStopSharing,
@@ -585,6 +586,7 @@ private fun MainShell(
             )
             MainTab.NEARBY -> NearbyScreen(
                 state = state,
+                onRadiusChange = viewModel::updateDiscoveryRadius,
                 modifier = contentModifier,
                 similarityThreshold = similarityThreshold.toInt(),
                 onSimilarityThresholdChange = { similarityThreshold = it.toFloat() },

@@ -25,8 +25,8 @@ class BleRssiProximityEstimator(
             (measuredPowerAtOneMeter - medianRssi) / (10.0 * pathLossExponent)
         )
         val proximity = when {
-            distanceMeters <= 10.0 -> Proximity.WITHIN_10M
-            distanceMeters <= 20.0 -> Proximity.WITHIN_20M
+            distanceMeters <= 10.0 -> Proximity.WITHIN_100M
+            distanceMeters <= 20.0 -> Proximity.WITHIN_100M
             else -> return null
         }
         val spread = (sorted.last() - sorted.first()).toDouble()

@@ -6,17 +6,25 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
-const val MAX_NEARBY_RADIUS_METERS = 20
+const val DEFAULT_NEARBY_RADIUS_METERS = 500
+const val MAX_NEARBY_RADIUS_METERS = 1000
 
-val NearbyRingFractions = Proximity.entries.map(Proximity::outerRadiusFraction)
+fun nearbyMapScale(radiusMeters: Int): Float = if (radiusMeters > DEFAULT_NEARBY_RADIUS_METERS) 1f else 0.44f / 0.30f
+
+fun nearbyRingFractions(radiusMeters: Int): List<Float> =
+    Proximity.entries.take(if (radiusMeters > DEFAULT_NEARBY_RADIUS_METERS) 3 else 2)
+        .map { it.outerRadiusFraction * nearbyMapScale(radiusMeters) }
+
+val NearbyRingFractions = nearbyRingFractions(DEFAULT_NEARBY_RADIUS_METERS)
 
 /** Stable demo/fallback placement. Its angle never derives from a physical bearing. */
 fun abstractDisplayPosition(handle: String, proximity: Proximity): DisplayPosition {
     val angle = stableHash(handle, 360) * PI / 180.0
     val jitter = stableHash("radius:$handle", 1_000) / 1_000f
     val radius = when (proximity) {
-        Proximity.WITHIN_10M -> 0.05f + jitter * 0.15f
-        Proximity.WITHIN_20M -> 0.27f + jitter * 0.14f
+        Proximity.WITHIN_100M -> 0.03f + jitter * 0.09f
+        Proximity.WITHIN_500M -> 0.18f + jitter * 0.10f
+        Proximity.WITHIN_1000M -> 0.34f + jitter * 0.07f
     }
     return DisplayPosition(
         x = (0.5 + cos(angle) * radius).toFloat(),
@@ -31,8 +39,9 @@ fun randomDisplayPosition(
 ): DisplayPosition {
     val angle = random.nextDouble(0.0, 2.0 * PI)
     val (innerRadius, outerRadius) = when (proximity) {
-        Proximity.WITHIN_10M -> 0.05 to 0.20
-        Proximity.WITHIN_20M -> 0.27 to 0.41
+        Proximity.WITHIN_100M -> 0.03 to 0.12
+        Proximity.WITHIN_500M -> 0.18 to 0.28
+        Proximity.WITHIN_1000M -> 0.34 to 0.41
     }
     val radius = sqrt(
         random.nextDouble(

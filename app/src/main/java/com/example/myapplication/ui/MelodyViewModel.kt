@@ -499,8 +499,10 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     fun setDiscoverable(enabled: Boolean) = repository.setDiscoverable(enabled)
     fun setAllowReactions(enabled: Boolean) = repository.setAllowReactions(enabled)
     fun setMusicVisibility(label: String) = repository.setMusicVisibility(label)
-    fun updatePresenceSettings(radiusMeters: Int, discoverabilityScope: String, musicVisibility: String) =
-        repository.updatePresenceSettings(radiusMeters, discoverabilityScope, musicVisibility)
+    fun updateDiscoveryRadius(radiusMeters: Int) = repository.updateDiscoveryRadius(radiusMeters)
+
+    fun updatePresenceSettings(discoverabilityScope: String, musicVisibility: String) =
+        repository.updatePresenceSettings(discoverabilityScope, musicVisibility)
     fun updateProfile(displayName: String, colorHex: Long, bio: String, genres: List<String>) =
         repository.updateProfile(displayName, colorHex, bio, genres)
     fun customizeAvatar(customization: AvatarCustomization) = repository.customizeAvatar(customization)

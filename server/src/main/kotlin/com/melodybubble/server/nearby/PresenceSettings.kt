@@ -26,6 +26,8 @@ data class PresenceSettingsUpdate(
     val allowReactions: Boolean,
 )
 
+data class DiscoveryRadiusUpdate(val discoveryRadiusMeters: Int)
+
 @RestController
 @RequestMapping("/api/v1/me/presence-settings")
 class PresenceSettingsController(
@@ -39,6 +41,9 @@ class PresenceSettingsController(
     @Transactional
     fun update(principal: Principal, @RequestBody request: PresenceSettingsUpdate): PresenceSettings {
         val userId = UUID.fromString(principal.name)
+        val radius = supportedDiscoveryRadius(request.discoveryRadiusMeters)
+            ?.coerceAtMost(nearby.effectiveMaxRadiusMeters)
+            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "탐색 반경은 500m 또는 1km로 선택해 주세요")
         val previousAudience = nearby.musicAudienceSnapshot(userId)
         val discoverability = request.discoverabilityScope.trim().uppercase()
         val musicVisibility = request.musicVisibility.trim().uppercase()
@@ -63,10 +68,25 @@ class PresenceSettingsController(
             musicVisibility != "HIDDEN",
             discoverability,
             musicVisibility,
-            NEARBY_RADIUS_METERS,
+            radius,
             request.allowReactions,
         )
         nearby.publishPrivacyAudienceChangesAfterCommit(userId, previousAudience)
+        return load(userId)
+    }
+
+    @PutMapping("/radius")
+    @Transactional
+    fun updateRadius(principal: Principal, @RequestBody request: DiscoveryRadiusUpdate): PresenceSettings {
+        val radius = request.discoveryRadiusMeters.takeIf { it == NEARBY_RADIUS_METERS || it == MAX_NEARBY_RADIUS_METERS }
+            ?.coerceAtMost(nearby.effectiveMaxRadiusMeters)
+            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "탐색 반경은 500m 또는 1km로 선택해 주세요")
+        val userId = UUID.fromString(principal.name)
+        // Changing search radius must not overwrite sharing/music privacy preferences.
+        jdbc.update(
+            "update user_privacy_settings set discovery_radius_meters=?,updated_at=now() where user_id=?",
+            radius, userId,
+        )
         return load(userId)
     }
 

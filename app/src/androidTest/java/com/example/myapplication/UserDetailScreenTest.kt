@@ -32,7 +32,7 @@ class UserDetailScreenTest {
                         colorHex = 0xFF25C76F,
                         displayPosition = DisplayPosition(0.5f, 0.5f),
                         matchScore = 82,
-                        proximity = Proximity.WITHIN_10M,
+                        proximity = Proximity.WITHIN_100M,
                         isPlaying = true,
                         currentTrack = Track("track", "새벽의 온도", "Clouded Steps"),
                         commonGenres = listOf("Indie"),
@@ -52,7 +52,7 @@ class UserDetailScreenTest {
         composeRule.onNodeWithText("리액션").assertIsDisplayed()
         composeRule.onNodeWithText("맞팔").assertIsDisplayed()
         composeRule.onNodeWithText("취향 유사도 82%").assertIsDisplayed()
-        composeRule.onAllNodesWithText("10m 안쪽").assertCountEquals(0)
+        composeRule.onAllNodesWithText("100m 이내").assertCountEquals(0)
         composeRule.onAllNodesWithText("바로 근처").assertCountEquals(0)
         composeRule.onAllNodesWithText("현재 듣는 음악").assertCountEquals(0)
         composeRule.onAllNodesWithText("음악 리액션 보내기").assertCountEquals(0)

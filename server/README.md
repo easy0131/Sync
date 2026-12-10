@@ -26,7 +26,9 @@ Apple Silicon에서는 공식 PostGIS 이미지가 amd64만 제공하므로 Comp
 - 안정적인 `profileHandle`, 멜로디 별칭, 취향 지문과 `GET /api/v1/profiles/{profileHandle}` 공개 프로필
 - 주변 세션과 무관한 프로필 팔로우
 
-`current_locations`에는 세션당 최신 위치만 유지하며 90초 TTL 뒤 주변 조회에서 제외됩니다. 주변 조회는 15m로 제한되고 정확한 거리 대신 5m·10m·15m 구간만 반환합니다. `displayPosition`의 각도는 `nearbyHandle`에서 결정되므로 실제 방향을 표현하지 않습니다.
+`current_locations`에는 세션당 최신 위치만 유지하며 90초 TTL 뒤 주변 조회에서 제외됩니다. 주변 조회는 기본 500m이며 사용자가 선택하면 1km까지 확장합니다. 정확한 거리 대신 100m·500m·1km 구간만 반환합니다. `displayPosition`의 각도는 `nearbyHandle`에서 결정되므로 실제 방향을 표현하지 않습니다.
+
+탐색 반경만 바꾸려면 `PUT /api/v1/me/presence-settings/radius`에 `discoveryRadiusMeters`를 500 또는 1000으로 보냅니다. V38 마이그레이션은 기존 계정을 500m로 전환하고 두 선택값을 허용합니다. 변경된 앱은 이 서버 버전과 함께 사용해야 합니다. 기존 서버 버전은 20m를 저장하므로 V38 적용 후에는 구버전 서버를 함께 실행하지 마세요.
 
 실시간 이벤트는 모두 아래 envelope를 사용하며, 채팅·리액션·음악 쓰기 이벤트는 DB commit 이후에만 발행합니다.
 

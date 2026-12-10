@@ -30,16 +30,27 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
-internal const val NEARBY_RADIUS_METERS = 20
+internal const val NEARBY_RADIUS_METERS = 500
+internal const val MAX_NEARBY_RADIUS_METERS = 1000
+
+/** Accept the former fixed-radius clients while rejecting arbitrary expansion. */
+internal fun supportedDiscoveryRadius(value: Int): Int? = when (value) {
+    5, 10, 15, 20, NEARBY_RADIUS_METERS -> NEARBY_RADIUS_METERS
+    MAX_NEARBY_RADIUS_METERS -> MAX_NEARBY_RADIUS_METERS
+    else -> null
+}
 
 internal enum class ProximityBand {
-    WITHIN_10M,
-    WITHIN_20M,
+    WITHIN_100M,
+    WITHIN_500M,
+    WITHIN_1000M,
 }
 
 internal fun proximityBandFromWire(value: String?): ProximityBand? = when (value?.trim()?.uppercase()) {
-    "WITHIN_5M", "WITHIN_10M", "VERY_CLOSE", "CLOSE" -> ProximityBand.WITHIN_10M
-    "WITHIN_15M", "WITHIN_20M", "AROUND" -> ProximityBand.WITHIN_20M
+    "WITHIN_5M", "WITHIN_10M", "WITHIN_15M", "WITHIN_20M", "VERY_CLOSE", "CLOSE", "AROUND",
+    "WITHIN_100M" -> ProximityBand.WITHIN_100M
+    "WITHIN_500M" -> ProximityBand.WITHIN_500M
+    "WITHIN_1000M" -> ProximityBand.WITHIN_1000M
     else -> null
 }
 
@@ -51,8 +62,9 @@ internal enum class DistanceConfidence {
 
 internal fun proximityBand(distanceMeters: Double): ProximityBand? = when {
     distanceMeters < 0.0 || !distanceMeters.isFinite() -> null
-    distanceMeters <= 10.0 -> ProximityBand.WITHIN_10M
-    distanceMeters <= NEARBY_RADIUS_METERS.toDouble() -> ProximityBand.WITHIN_20M
+    distanceMeters <= 100.0 -> ProximityBand.WITHIN_100M
+    distanceMeters <= NEARBY_RADIUS_METERS.toDouble() -> ProximityBand.WITHIN_500M
+    distanceMeters <= MAX_NEARBY_RADIUS_METERS.toDouble() -> ProximityBand.WITHIN_1000M
     else -> null
 }
 
@@ -83,14 +95,15 @@ internal fun distanceConfidence(
 
 /**
  * Produces a stable drawing coordinate whose angle is unrelated to physical bearing.
- * The radial annulus communicates only the 10 m or 10-20 m proximity band.
+ * The radial annulus communicates only the 100 m, 100-500 m or 500-1000 m proximity band.
  */
 internal fun abstractPosition(handle: String, band: ProximityBand): AbstractPosition {
     val angle = stableHash(handle, 360) * PI / 180.0
     val jitter = stableHash("radius:$handle", 1_000) / 1_000f
     val radius = when (band) {
-        ProximityBand.WITHIN_10M -> 0.05f + jitter * 0.15f
-        ProximityBand.WITHIN_20M -> 0.27f + jitter * 0.14f
+        ProximityBand.WITHIN_100M -> 0.03f + jitter * 0.09f
+        ProximityBand.WITHIN_500M -> 0.18f + jitter * 0.10f
+        ProximityBand.WITHIN_1000M -> 0.34f + jitter * 0.07f
     }
     return AbstractPosition(
         x = (0.5 + cos(angle) * radius).toFloat(),
@@ -161,7 +174,7 @@ data class NearbyMusicUpdatedPayload(
     val isPlaying: Boolean,
     val track: TrackSummary?,
 )
-data class PopularTracksUpdatedPayload(val tracks: List<PopularTrack>)
+data class PopularTracksUpdatedPayload(val tracks: List<PopularTrack>, val radiusMeters: Int)
 
 data class MusicAudienceMember(
     val userId: UUID,
@@ -177,7 +190,7 @@ class NearbyService(
     private val realtime: RealtimePublisher,
     private val tasteMatches: TasteMatchService,
     @Value("\${app.nearby.presence-ttl-seconds:90}") private val presenceTtlSeconds: Long,
-    @Value("\${app.nearby.max-radius-meters:20}") private val maxRadiusMeters: Int,
+    @Value("\${app.nearby.max-radius-meters:1000}") private val maxRadiusMeters: Int,
 ) {
     fun directBubble(viewerId: UUID, targetId: UUID): NearbyBubble? {
         val bubble = jdbc.query(
@@ -220,9 +233,9 @@ class NearbyService(
                 avatarSeed = rs.getString("avatar_seed"),
                 avatarUrl = rs.getString("avatar_data_url"),
                 profileColor = rs.getString("profile_color"),
-                displayPosition = abstractPosition(handle, ProximityBand.WITHIN_10M),
+                displayPosition = abstractPosition(handle, ProximityBand.WITHIN_100M),
                 matchScore = null,
-                proximity = ProximityBand.WITHIN_10M.name,
+                proximity = ProximityBand.WITHIN_100M.name,
                 relationship = rs.getString("relationship"),
                 canReact = rs.getBoolean("allow_reactions"),
                 track = rs.getString("track_title")?.let {
@@ -261,7 +274,7 @@ class NearbyService(
             """.trimIndent(),
             { rs, _ ->
                 UUID.fromString(rs.getString("target_user_id")) to Pair(
-                    proximityBandFromWire(rs.getString("proximity")) ?: ProximityBand.WITHIN_20M,
+                    proximityBandFromWire(rs.getString("proximity")) ?: ProximityBand.WITHIN_100M,
                     DistanceConfidence.valueOf(rs.getString("confidence")),
                 )
             },
@@ -360,7 +373,7 @@ class NearbyService(
             val targetAccuracy = rs.getDouble("target_accuracy_meters").takeUnless { rs.wasNull() }
             val combinedAccuracy = combinedHorizontalAccuracyMeters(viewerAccuracy, targetAccuracy)
             val band = direct?.first ?: proximityBand(distanceMeters)
-                ?: ProximityBand.WITHIN_20M
+                ?: ProximityBand.WITHIN_1000M
             targetUserId to NearbyBubble(
                 nearbyHandle = handle,
                 profileHandle = rs.getString("profile_handle"),
@@ -526,7 +539,7 @@ class NearbyService(
                 audience.userId,
                 RealtimeQueues.NEARBY,
                 RealtimeEventTypes.POPULAR_TRACKS_UPDATED,
-                PopularTracksUpdatedPayload(popularTracksFor(audience.userId)),
+                popularTracksUpdateFor(audience.userId),
             )
         }
     }
@@ -555,7 +568,7 @@ class NearbyService(
                 removed.userId,
                 RealtimeQueues.NEARBY,
                 RealtimeEventTypes.POPULAR_TRACKS_UPDATED,
-                PopularTracksUpdatedPayload(popularTracksFor(removed.userId)),
+                popularTracksUpdateFor(removed.userId),
             )
         }
     }
@@ -651,7 +664,7 @@ class NearbyService(
         """.trimIndent(),
         { rs, _ -> UUID.fromString(rs.getString(1)) },
         sourceUserId,
-        NEARBY_RADIUS_METERS,
+        effectiveMaxRadiusMeters,
         sourceUserId,
         sourceUserId,
         sourceUserId,
@@ -686,7 +699,7 @@ class NearbyService(
                 audience.userId,
                 RealtimeQueues.NEARBY,
                 RealtimeEventTypes.POPULAR_TRACKS_UPDATED,
-                PopularTracksUpdatedPayload(popularTracksFor(audience.userId)),
+                popularTracksUpdateFor(audience.userId),
             )
         }
     }
@@ -720,7 +733,7 @@ class NearbyService(
         where ST_DWithin(
             source.point::geography,
             recipient_location.point::geography,
-            least(recipient_privacy.discovery_radius_meters, 20)
+            least(recipient_privacy.discovery_radius_meters, $effectiveMaxRadiusMeters)
           )
           and source_privacy.discoverable=true
           and source_privacy.share_music=true
@@ -848,8 +861,12 @@ class NearbyService(
         sourceUserId,
     )
 
-    private fun popularTracksFor(userId: UUID): List<PopularTrack> {
+    private fun popularTracksUpdateFor(userId: UUID): PopularTracksUpdatedPayload {
         val radius = discoveryRadius(userId)
+        return PopularTracksUpdatedPayload(popularTracksFor(userId, radius), radius)
+    }
+
+    private fun popularTracksFor(userId: UUID, radius: Int = discoveryRadius(userId)): List<PopularTrack> {
         return jdbc.query(
             """
             with my_location as (
@@ -928,11 +945,14 @@ class NearbyService(
         )
     }
 
-    private fun discoveryRadius(userId: UUID): Int = (jdbc.queryForObject(
-        "select coalesce(discovery_radius_meters,20) from user_privacy_settings where user_id=?",
+    internal val effectiveMaxRadiusMeters: Int
+        get() = if (maxRadiusMeters >= MAX_NEARBY_RADIUS_METERS) MAX_NEARBY_RADIUS_METERS else NEARBY_RADIUS_METERS
+
+    internal fun discoveryRadius(userId: UUID): Int = (jdbc.queryForObject(
+        "select coalesce(discovery_radius_meters,500) from user_privacy_settings where user_id=?",
         Int::class.java,
         userId,
-    ) ?: NEARBY_RADIUS_METERS).coerceIn(1, minOf(NEARBY_RADIUS_METERS, maxRadiusMeters.coerceAtLeast(1)))
+    ) ?: NEARBY_RADIUS_METERS).coerceIn(NEARBY_RADIUS_METERS, effectiveMaxRadiusMeters)
 
     private fun validateLocation(update: LocationUpdate) {
         if (update.requestId.length !in 1..128 || update.clientSessionId.length !in 8..128) {

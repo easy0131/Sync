@@ -56,15 +56,18 @@ enum class Proximity(
     val label: String,
     val outerRadiusFraction: Float,
 ) {
-    WITHIN_10M("10m 안쪽", 0.22f),
-    WITHIN_20M("10~20m", 0.44f);
+    WITHIN_100M("100m 이내", 0.15f),
+    WITHIN_500M("100~500m", 0.30f),
+    WITHIN_1000M("500m~1km", 0.44f);
 
     companion object {
-        /** Accepts the former 5/10/15 m wire contract during rolling deployment. */
+        /** Former short-range wire values all belong in the new inner band. */
         fun fromWire(value: String?): Proximity = when (value?.trim()?.uppercase()) {
-            "WITHIN_5M", "WITHIN_10M", "VERY_CLOSE", "CLOSE" -> WITHIN_10M
-            "WITHIN_15M", "WITHIN_20M", "AROUND" -> WITHIN_20M
-            else -> WITHIN_20M
+            "WITHIN_5M", "WITHIN_10M", "WITHIN_15M", "WITHIN_20M", "VERY_CLOSE", "CLOSE", "AROUND",
+            "WITHIN_100M" -> WITHIN_100M
+            "WITHIN_500M" -> WITHIN_500M
+            "WITHIN_1000M" -> WITHIN_1000M
+            else -> WITHIN_500M
         }
     }
 }
@@ -394,7 +397,8 @@ data class MelodyUiState(
     val selectedPublicProfile: PublicProfile? = null,
     val publicProfileLoading: Boolean = false,
     val publicProfileError: String? = null,
-    val discoveryRadiusMeters: Int = 20,
+    val discoveryRadiusMeters: Int = DEFAULT_NEARBY_RADIUS_METERS,
+    val nearbyRadiusUpdating: Boolean = false,
     val discoverabilityScope: String = "NEARBY",
     val musicVisibility: String = "TITLE_ARTIST",
     val nearbyLoadState: NearbyLoadState = NearbyLoadState.IDLE,

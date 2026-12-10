@@ -127,7 +127,7 @@ class NowPlayingPreviewMatcherTest {
         colorHex = 0xFF6750A4L,
         displayPosition = DisplayPosition(0.5f, 0.5f),
         matchScore = 80,
-        proximity = Proximity.WITHIN_10M,
+        proximity = Proximity.WITHIN_100M,
         isPlaying = true,
         currentTrack = null,
         commonGenres = emptyList(),

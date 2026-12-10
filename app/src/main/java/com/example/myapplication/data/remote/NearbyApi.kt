@@ -73,6 +73,8 @@ data class PresenceSettingsUpdateRequest(
     val discoveryRadiusMeters: Int,
     val allowReactions: Boolean
 )
+data class DiscoveryRadiusUpdateRequest(val discoveryRadiusMeters: Int)
+
 data class NearbyReactionRequest(
     val clientReactionId: String,
     val reactionType: String,
@@ -188,6 +190,12 @@ interface NearbyApi {
     @GET("api/v1/me/presence-settings")
     suspend fun presenceSettings(
         @Header("Authorization") authorization: String
+    ): RemotePresenceSettings
+
+    @retrofit2.http.PUT("api/v1/me/presence-settings/radius")
+    suspend fun updateDiscoveryRadius(
+        @Header("Authorization") authorization: String,
+        @Body request: DiscoveryRadiusUpdateRequest,
     ): RemotePresenceSettings
 
     @retrofit2.http.PUT("api/v1/me/presence-settings")

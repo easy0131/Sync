@@ -15,6 +15,11 @@ import com.example.myapplication.core.model.DeliveryState
 import com.example.myapplication.core.model.InboxNotification
 import com.example.myapplication.core.model.MainTab
 import com.example.myapplication.core.model.MAX_NEARBY_RADIUS_METERS
+import com.example.myapplication.core.model.DEFAULT_NEARBY_RADIUS_METERS
+import com.example.myapplication.core.model.acceptsNearbySnapshot
+import com.example.myapplication.core.model.withinDiscoveryRadius
+import com.example.myapplication.core.model.nearbyRadiusLabel
+import com.example.myapplication.data.remote.DiscoveryRadiusUpdateRequest
 import com.example.myapplication.core.model.MelodyReducers
 import com.example.myapplication.core.model.MelodyUiState
 import com.example.myapplication.core.model.NearbyLoadState
@@ -307,7 +312,8 @@ interface MelodyRepository {
     fun setDiscoverable(enabled: Boolean)
     fun setAllowReactions(enabled: Boolean)
     fun setMusicVisibility(label: String)
-    fun updatePresenceSettings(radiusMeters: Int, discoverabilityScope: String, musicVisibility: String)
+    fun updateDiscoveryRadius(radiusMeters: Int)
+    fun updatePresenceSettings(discoverabilityScope: String, musicVisibility: String)
     fun updateProfile(displayName: String, colorHex: Long, bio: String, genres: List<String>)
     fun customizeAvatar(customization: AvatarCustomization)
     fun updateProfileCuration(signatureTracks: List<ProfileTrack>, favoriteArtists: List<ProfileArtist>)
@@ -361,6 +367,8 @@ class DemoMelodyRepository(
 
     private var sharingJob: Job? = null
     private val presenceSyncMutex = Mutex()
+    private val presenceSettingsMutex = Mutex()
+    private val nearbyRadiusRevision = AtomicLong(0)
     private var lastPresenceSyncStartedAtElapsedMillis = 0L
     private val locationSyncSignal = Channel<Unit>(Channel.CONFLATED)
     private val directMeasurementReportSignal = Channel<Unit>(Channel.CONFLATED)
@@ -1240,7 +1248,6 @@ class DemoMelodyRepository(
         _state.update { it.copy(profile = it.profile.copy(discoverable = enabled)) }
         persistProfile(_state.value.profile)
         updatePresenceSettings(
-            _state.value.discoveryRadiusMeters,
             if (enabled) "NEARBY" else "HIDDEN",
             _state.value.musicVisibility,
         )
@@ -1261,23 +1268,58 @@ class DemoMelodyRepository(
             else -> "TITLE_ARTIST"
         }
         updatePresenceSettings(
-            _state.value.discoveryRadiusMeters,
             _state.value.discoverabilityScope,
             visibility,
         )
     }
 
+    override fun updateDiscoveryRadius(radiusMeters: Int) {
+        if (radiusMeters !in setOf(DEFAULT_NEARBY_RADIUS_METERS, MAX_NEARBY_RADIUS_METERS)) return
+        val token = accessToken ?: return
+        val ownerId = jwtSubject(token) ?: return
+        if (_state.value.nearbyRadiusUpdating || _state.value.discoveryRadiusMeters == radiusMeters) return
+        val requestRevision = nearbyRadiusRevision.incrementAndGet()
+        fun isCurrentRequest(): Boolean = nearbyRadiusRevision.get() == requestRevision &&
+            accessToken?.let(::jwtSubject) == ownerId
+        _state.update { it.copy(nearbyRadiusUpdating = true) }
+        scope.launch {
+            presenceSettingsMutex.withLock {
+                try {
+                    val remote = nearbyApi.updateDiscoveryRadius("Bearer $token", DiscoveryRadiusUpdateRequest(radiusMeters))
+                    if (!isCurrentRequest()) return@launch
+                    nearbyProximityStabilizer.clear()
+                    _state.update { current ->
+                        current.copy(
+                            discoveryRadiusMeters = remote.discoveryRadiusMeters,
+                            nearbyRadiusUpdating = false,
+                            nearbyListeners = current.nearbyListeners.withinDiscoveryRadius(remote.discoveryRadiusMeters),
+                            selectedNearbyHandle = null,
+                            popularTracks = emptyList(),
+                            feedbackMessage = "탐색 반경을 ${nearbyRadiusLabel(remote.discoveryRadiusMeters)}로 바꿨어요",
+                        )
+                    }
+                    refreshNearbySnapshot()
+                    refreshPopularTracks(accessToken, force = true)
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    if (isCurrentRequest()) {
+                        showRequestError(error, "탐색 반경을 바꾸지 못했어요. 다시 시도해 주세요")
+                    }
+                } finally {
+                    if (nearbyRadiusRevision.get() == requestRevision) {
+                        _state.update { it.copy(nearbyRadiusUpdating = false) }
+                    }
+                }
+            }
+        }
+    }
+
     override fun updatePresenceSettings(
-        radiusMeters: Int,
         discoverabilityScope: String,
         musicVisibility: String,
     ) {
         _state.update {
             it.copy(
-                discoveryRadiusMeters = radiusMeters.coerceIn(
-                    MAX_NEARBY_RADIUS_METERS,
-                    MAX_NEARBY_RADIUS_METERS,
-                ),
                 discoverabilityScope = discoverabilityScope,
                 musicVisibility = musicVisibility,
                 profile = it.profile.copy(
@@ -1540,13 +1582,16 @@ class DemoMelodyRepository(
                     syncPendingProfilePrivacy(accessToken)
                 }
         }
+        val radiusRevisionAtLoad = nearbyRadiusRevision.get()
         scope.launch {
             runCatching { nearbyApi.presenceSettings("Bearer $accessToken") }
                 .onSuccess { remote ->
                     if (!isCurrentSession(accessToken)) return@onSuccess
                     _state.update {
                         it.copy(
-                            discoveryRadiusMeters = MAX_NEARBY_RADIUS_METERS,
+                            discoveryRadiusMeters = if (nearbyRadiusRevision.get() == radiusRevisionAtLoad) {
+                                remote.discoveryRadiusMeters
+                            } else it.discoveryRadiusMeters,
                             discoverabilityScope = remote.discoverabilityScope,
                             musicVisibility = remote.musicVisibility,
                             profile = it.profile.copy(
@@ -1600,6 +1645,8 @@ class DemoMelodyRepository(
         preferences.edit().clear().apply()
         _state.update { it.copy(
             isOnboardingComplete = false,
+            discoveryRadiusMeters = DEFAULT_NEARBY_RADIUS_METERS,
+            nearbyRadiusUpdating = false,
             selectedTab = MainTab.HOME,
             profile = DemoCatalog.initialState(false).profile,
             following = emptyList(),
@@ -1618,30 +1665,31 @@ class DemoMelodyRepository(
 
     private fun syncPresenceSettings() {
         val token = accessToken ?: return
-        val state = _state.value
         scope.launch {
-            runCatching {
-                nearbyApi.updatePresenceSettings(
-                    "Bearer $token",
-                    PresenceSettingsUpdateRequest(
-                        state.discoverabilityScope,
-                        state.musicVisibility,
-                        MAX_NEARBY_RADIUS_METERS,
-                        state.profile.allowReactions,
-                    ),
-                )
-            }.onSuccess { remote ->
-                if (!isCurrentSession(token)) return@onSuccess
-                _state.update {
-                    it.copy(
-                        discoveryRadiusMeters = MAX_NEARBY_RADIUS_METERS,
-                        discoverabilityScope = remote.discoverabilityScope,
-                        musicVisibility = remote.musicVisibility,
-                        feedbackMessage = "주변 공개 범위를 저장했어요",
+            presenceSettingsMutex.withLock {
+                val state = _state.value
+                runCatching {
+                    nearbyApi.updatePresenceSettings(
+                        "Bearer $token",
+                        PresenceSettingsUpdateRequest(
+                            state.discoverabilityScope,
+                            state.musicVisibility,
+                            state.discoveryRadiusMeters,
+                            state.profile.allowReactions,
+                        ),
                     )
+                }.onSuccess { remote ->
+                    if (!isCurrentSession(token)) return@onSuccess
+                    _state.update {
+                        it.copy(
+                            discoverabilityScope = remote.discoverabilityScope,
+                            musicVisibility = remote.musicVisibility,
+                            feedbackMessage = "주변 공개 범위를 저장했어요",
+                        )
+                    }
+                }.onFailure { error ->
+                    if (isCurrentSession(token)) showRequestError(error, "공개 범위를 저장하지 못했어요")
                 }
-            }.onFailure { error ->
-                if (isCurrentSession(token)) showRequestError(error, "공개 범위를 저장하지 못했어요")
             }
         }
     }
@@ -2174,6 +2222,7 @@ class DemoMelodyRepository(
                 )
             )
             if (!isCurrentSession(token)) return@runCatching false
+            if (!_state.value.acceptsNearbySnapshot(snapshot.radiusMeters)) return@runCatching true
             if (NearbyLocationPolicy.isReusableForPresenceKeepAlive(location.accuracyMeters)) {
                 rememberLatestLocationFix(location)
             }
@@ -2211,7 +2260,6 @@ class DemoMelodyRepository(
                     connectionState = if (
                         realtimeClient.connectionState.value is RealtimeConnectionState.Connected
                     ) ConnectionState.LIVE else ConnectionState.RECONNECTING,
-                    discoveryRadiusMeters = MAX_NEARBY_RADIUS_METERS,
                     nearbyLoadState = if (uniqueListeners.isEmpty()) NearbyLoadState.EMPTY else NearbyLoadState.READY,
                     nearbyErrorMessage = null,
                     dataSourceLabel = "SERVER LIVE",
@@ -2251,20 +2299,23 @@ class DemoMelodyRepository(
         }
     }
 
-    private fun refreshPopularTracks(token: String? = accessToken) {
-        if (token.isNullOrBlank()) return
+    private fun refreshPopularTracks(token: String? = accessToken, force: Boolean = false) {
+        if (token.isNullOrBlank() || _state.value.nearbyRadiusUpdating) return
         val now = System.currentTimeMillis()
         while (true) {
             val previous = lastPopularRefreshStartedAt.get()
-            if (now - previous < POPULAR_TRACK_REFRESH_INTERVAL_MILLIS) return
+            if (!force && now - previous < POPULAR_TRACK_REFRESH_INTERVAL_MILLIS) return
             if (lastPopularRefreshStartedAt.compareAndSet(previous, now)) break
         }
         val versionAtRequest = popularRealtimeVersion.get()
+        val radiusRevisionAtRequest = nearbyRadiusRevision.get()
         scope.launch {
             runCatching { nearbyApi.popularTracks("Bearer $token") }
                 .onSuccess { tracks ->
                     if (!isCurrentSession(token)) return@onSuccess
-                    if (popularRealtimeVersion.get() != versionAtRequest) return@onSuccess
+                    if (popularRealtimeVersion.get() != versionAtRequest ||
+                        nearbyRadiusRevision.get() != radiusRevisionAtRequest || _state.value.nearbyRadiusUpdating
+                    ) return@onSuccess
                     val incoming = tracks.map { it.toDomain() }
                     _state.update { current ->
                         current.copy(
@@ -2692,6 +2743,7 @@ class DemoMelodyRepository(
 
     private fun applyNearbySnapshot(event: RealtimeEvent.NearbySnapshot) {
         val snapshot = event.envelope.payload
+        if (!_state.value.acceptsNearbySnapshot(snapshot.radiusMeters)) return
         val removedHandles = snapshot.removedNearbyHandles.orEmpty().toSet()
         var currentListeners = _state.value.nearbyListeners
         if (removedHandles.isNotEmpty()) {
@@ -2715,7 +2767,6 @@ class DemoMelodyRepository(
         _state.update { current ->
             current.copy(
                 nearbyListeners = listeners,
-                discoveryRadiusMeters = MAX_NEARBY_RADIUS_METERS,
                 nearbyLoadState = if (listeners.isEmpty()) NearbyLoadState.EMPTY else NearbyLoadState.READY,
                 nearbyErrorMessage = null,
                 snapshotSequence = current.snapshotSequence + 1,
@@ -2724,6 +2775,7 @@ class DemoMelodyRepository(
     }
 
     private fun applyPopularTracksUpdated(event: RealtimeEvent.PopularTracksUpdated) {
+        if (!_state.value.acceptsNearbySnapshot(event.envelope.payload.radiusMeters)) return
         val tracks = event.envelope.payload.tracks.mapNotNull { remote ->
             val title = remote.title?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
             val artist = remote.artist?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
@@ -2881,7 +2933,7 @@ class DemoMelodyRepository(
         scope.launch {
             runCatching { nearbyApi.snapshot("Bearer $token") }
                 .onSuccess { snapshot ->
-                    if (!isCurrentSession(token)) return@onSuccess
+                    if (!isCurrentSession(token) || !_state.value.acceptsNearbySnapshot(snapshot.radiusMeters)) return@onSuccess
                     val incomingListeners = preserveNewerRealtimeMusic(
                         mergeDirectNearby(snapshot.items.map { it.toDomain() }),
                         snapshot.generatedAt,
@@ -2913,7 +2965,6 @@ class DemoMelodyRepository(
                         )
                         current.copy(
                             nearbyListeners = uniqueListeners,
-                            discoveryRadiusMeters = MAX_NEARBY_RADIUS_METERS,
                             nearbyLoadState = if (uniqueListeners.isEmpty()) {
                                 NearbyLoadState.EMPTY
                             } else NearbyLoadState.READY,

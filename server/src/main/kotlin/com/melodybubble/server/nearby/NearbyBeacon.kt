@@ -123,6 +123,7 @@ class NearbyBeaconService(
 
     private fun reportProximityUnchecked(viewerId: UUID, update: DirectProximityUpdate): Boolean {
         val proximity = proximityBandFromWire(update.proximity) ?: return false
+        if (proximity != ProximityBand.WITHIN_100M) return false
         if (!update.beaconId.matches(Regex("mb1_[a-f0-9]{32}")) ||
             update.confidence !in DistanceConfidence.entries.map { it.name } ||
             update.method !in setOf("UWB", "WIFI_RTT", "BLUETOOTH") ||

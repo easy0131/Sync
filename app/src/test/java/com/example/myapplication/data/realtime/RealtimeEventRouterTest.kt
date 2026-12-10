@@ -9,6 +9,18 @@ class RealtimeEventRouterTest {
     private val router = RealtimeEventRouter()
 
     @Test
+    fun popularMusicKeepsRadiusMetadataEvenWhenTheResultIsEmpty() {
+        for (tracks in listOf("", ",\"tracks\":[]")) {
+            val event = router.route(
+                RealtimeDestinations.NEARBY,
+                """{"eventId":"radius-event","type":"POPULAR_TRACKS_UPDATED","version":1,"timestamp":"2026-07-11T20:00:00Z","payload":{"radiusMeters":1000$tracks}}""",
+            ) as RealtimeEvent.PopularTracksUpdated
+            assertEquals(1000, event.envelope.payload.radiusMeters)
+            assertTrue(event.envelope.payload.tracks.isEmpty())
+        }
+    }
+
+    @Test
     fun routesChatMessageEnvelope() {
         val event = router.route(
             RealtimeDestinations.CHAT,

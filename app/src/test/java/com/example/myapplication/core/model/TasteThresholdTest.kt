@@ -22,7 +22,7 @@ class TasteThresholdTest {
         colorHex = 0L,
         displayPosition = DisplayPosition(0.5f, 0.5f),
         matchScore = 50,
-        proximity = Proximity.WITHIN_10M,
+        proximity = Proximity.WITHIN_100M,
         isPlaying = false,
         currentTrack = null,
         commonGenres = emptyList(),

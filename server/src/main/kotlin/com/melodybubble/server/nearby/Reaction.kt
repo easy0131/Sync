@@ -272,10 +272,7 @@ class NearbyReactionService(
                   and ST_DWithin(
                     recipient_location.point::geography,
                     sender_location.point::geography,
-                    least(
-                      (select discovery_radius_meters from user_privacy_settings where user_id=?),
-                      20
-                    )
+                    ?
                   )
               )
             """.trimIndent(),
@@ -284,7 +281,7 @@ class NearbyReactionService(
             senderId,
             senderId,
             senderId,
-            senderId,
+            nearby.discoveryRadius(senderId),
         ).firstOrNull()
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "주변 사용자가 더 이상 활성 상태가 아닙니다.")
     }

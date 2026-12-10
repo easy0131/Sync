@@ -100,7 +100,11 @@ import com.example.myapplication.core.model.ConnectionState
 import com.example.myapplication.core.model.MelodyUiState
 import com.example.myapplication.core.model.NearbyListener
 import com.example.myapplication.core.model.NearbyLoadState
-import com.example.myapplication.core.model.NearbyRingFractions
+import com.example.myapplication.core.model.nearbyRingFractions
+import com.example.myapplication.core.model.nearbyRadiusLabel
+import com.example.myapplication.core.model.canExpandNearbyRadius
+import com.example.myapplication.core.model.DEFAULT_NEARBY_RADIUS_METERS
+import com.example.myapplication.core.model.MAX_NEARBY_RADIUS_METERS
 import com.example.myapplication.core.model.nearbyMapMarkers
 import com.example.myapplication.core.model.shouldZoomNearbyMap
 import com.example.myapplication.core.model.PopularTrack
@@ -137,6 +141,7 @@ fun HomeScreen(
     onStartSharing: () -> Unit = {},
     onStopSharing: () -> Unit = {},
     onOpenNearby: () -> Unit = {},
+    onRadiusChange: (Int) -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onSelectListener: (NearbyListener) -> Unit = {},
     onOpenTrack: (Track) -> Unit = {},
@@ -173,9 +178,11 @@ fun HomeScreen(
                 onStop = onStopSharing,
             )
         }
+        item { NearbyRadiusControl(state, onRadiusChange) }
         item {
             CompactRadar(
                 listeners = visibleListeners,
+                radiusMeters = state.discoveryRadiusMeters,
                 onOpenNearby = onOpenNearby
             )
         }
@@ -202,7 +209,7 @@ fun HomeScreen(
 
 /**
  * Nearby discovery. [com.example.myapplication.core.model.DisplayPosition] is a server-provided
- * drawing coordinate: its radius carries only the 10 m or 10-20 m band while its angle never
+ * drawing coordinate: its radius carries only the 100 m, 100-500 m or 500-1000 m band while its angle never
  * represents physical bearing.
  */
 @Composable
@@ -212,6 +219,7 @@ fun NearbyScreen(
     similarityThreshold: Int = 0,
     onSimilarityThresholdChange: (Int) -> Unit = {},
     onRetry: () -> Unit = {},
+    onRadiusChange: (Int) -> Unit = {},
     onSelectListener: (NearbyListener) -> Unit = {},
     onOpenListenerDetail: (NearbyListener) -> Unit = {},
     onOpenTrack: (Track) -> Unit = {},
@@ -260,6 +268,7 @@ fun NearbyScreen(
                 }
             )
         }
+        item { NearbyRadiusControl(state, onRadiusChange) }
         if (state.nearbyLoadState == NearbyLoadState.ERROR ||
             state.nearbyLoadState == NearbyLoadState.LOADING ||
             state.nearbyLoadState == NearbyLoadState.EMPTY
@@ -283,6 +292,7 @@ fun NearbyScreen(
             Column {
                 AbstractNearbyMap(
                     listeners = filteredListeners,
+                    radiusMeters = state.discoveryRadiusMeters,
                     selectedHandle = selected?.nearbyHandle,
                     currentTrack = currentTrack,
                     onSelectListeners = { listeners ->
@@ -649,12 +659,41 @@ private fun MyCurrentTrackCard(
 }
 
 @Composable
+private fun NearbyRadiusControl(state: MelodyUiState, onRadiusChange: (Int) -> Unit) {
+    val expanded = state.discoveryRadiusMeters > DEFAULT_NEARBY_RADIUS_METERS
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = "탐색 반경 ${nearbyRadiusLabel(state.discoveryRadiusMeters)}",
+            color = MelodyBubbleColors.Text,
+            style = MaterialTheme.typography.labelLarge,
+        )
+        if (expanded || state.canExpandNearbyRadius() || state.nearbyRadiusUpdating) {
+            TextButton(
+                enabled = !state.nearbyRadiusUpdating,
+                onClick = { onRadiusChange(if (expanded) DEFAULT_NEARBY_RADIUS_METERS else MAX_NEARBY_RADIUS_METERS) },
+            ) {
+                Text(when {
+                    state.nearbyRadiusUpdating -> "변경 중…"
+                    expanded -> "500m로 돌아가기"
+                    else -> "1km까지 더 보기"
+                })
+            }
+        }
+    }
+}
+
+@Composable
 private fun CompactRadar(
     listeners: List<NearbyListener>,
+    radiusMeters: Int,
     onOpenNearby: () -> Unit
 ) {
     val zoomed = shouldZoomNearbyMap(listeners)
-    val markers = nearbyMapMarkers(listeners, zoomed)
+    val markers = nearbyMapMarkers(listeners, zoomed, radiusMeters = radiusMeters)
     MelodyCard(
         onClick = onOpenNearby,
         onClickLabel = "근처 화면 열기",
@@ -670,14 +709,14 @@ private fun CompactRadar(
                     .fillMaxSize()
                     .semantics {
                         contentDescription = if (zoomed) {
-                            "10미터 안으로 확대된 추상 주변 레이더, 리스너 ${listeners.size}명"
+                            "100미터 안으로 확대된 추상 주변 레이더, 리스너 ${listeners.size}명"
                         } else {
-                            "20미터 이내 추상 주변 레이더, 리스너 ${listeners.size}명. 원은 10미터와 20미터 구간이며 버블 방향은 실제 방향이 아님"
+                            "${nearbyRadiusLabel(radiusMeters)} 이내 추상 주변 레이더, 리스너 ${listeners.size}명. 원은 거리 구간이며 버블 방향은 실제 방향이 아님"
                         }
                     }
             ) {
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                (if (zoomed) listOf(NearbyRingFractions.last()) else NearbyRingFractions).forEach { scale ->
+                (if (zoomed) listOf(0.44f) else nearbyRingFractions(radiusMeters)).forEach { scale ->
                     drawCircle(
                         color = MelodyBubbleColors.Border.copy(alpha = 0.82f),
                         radius = size.minDimension * scale,
@@ -729,7 +768,7 @@ private fun CompactRadar(
                 )
                 if (!zoomed) {
                     Text(
-                        text = "정확한 방향을 숨긴 20m 이내 추상 분포",
+                        text = "반경 ${nearbyRadiusLabel(radiusMeters)} · 방향을 숨긴 분포",
                         color = MelodyBubbleColors.TextMuted,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 2,
@@ -737,7 +776,7 @@ private fun CompactRadar(
                     )
                 }
                 Text(
-                    text = if (zoomed) "10m로 확대됨" else "링 10m · 20m",
+                    text = if (zoomed) "100m로 확대됨" else if (radiusMeters > DEFAULT_NEARBY_RADIUS_METERS) "링 100m · 500m · 1km" else "링 100m · 500m",
                     color = MelodyBubbleColors.Primary,
                     style = MaterialTheme.typography.labelSmall,
                 )
@@ -1120,12 +1159,13 @@ private fun SimilarityFilter(
 @Composable
 private fun AbstractNearbyMap(
     listeners: List<NearbyListener>,
+    radiusMeters: Int,
     selectedHandle: String?,
     currentTrack: Track,
     onSelectListeners: (List<NearbyListener>) -> Unit
 ) {
     val zoomed = shouldZoomNearbyMap(listeners)
-    val markers = nearbyMapMarkers(listeners, zoomed)
+    val markers = nearbyMapMarkers(listeners, zoomed, radiusMeters = radiusMeters)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1140,14 +1180,14 @@ private fun AbstractNearbyMap(
                     .fillMaxSize()
                     .semantics {
                         contentDescription = if (zoomed) {
-                            "10미터 안으로 확대된 추상 근처 버블맵"
+                            "100미터 안으로 확대된 추상 근처 버블맵"
                         } else {
-                            "20미터 이내 추상 근처 버블맵. 원은 10미터와 20미터 구간이며 버블 방향은 실제 방향이 아님"
+                            "${nearbyRadiusLabel(radiusMeters)} 이내 추상 근처 버블맵. 원은 거리 구간이며 버블 방향은 실제 방향이 아님"
                         }
                     }
             ) {
                 val center = Offset(size.width / 2f, size.height / 2f)
-                (if (zoomed) listOf(NearbyRingFractions.last()) else NearbyRingFractions).forEach { factor ->
+                (if (zoomed) listOf(0.44f) else nearbyRingFractions(radiusMeters)).forEach { factor ->
                     drawCircle(
                         color = MelodyBubbleColors.Border,
                         radius = size.minDimension * factor,
@@ -1172,21 +1212,19 @@ private fun AbstractNearbyMap(
                 border = BorderStroke(2.dp, MelodyBubbleColors.Primary.copy(alpha = 0.20f))
             ) {}
 
-            if (zoomed) {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                    shape = RoundedCornerShape(999.dp),
-                    color = MelodyBubbleColors.Primary.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, MelodyBubbleColors.Primary.copy(alpha = 0.45f)),
-                ) {
-                    Text(
-                        text = "10m로 확대됨",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        color = MelodyBubbleColors.Primary,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+            Surface(
+                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                shape = RoundedCornerShape(999.dp),
+                color = MelodyBubbleColors.Primary.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, MelodyBubbleColors.Primary.copy(alpha = 0.45f)),
+            ) {
+                Text(
+                    text = if (zoomed) "100m로 확대됨" else if (radiusMeters > DEFAULT_NEARBY_RADIUS_METERS) "100m · 500m · 1km" else "100m · 500m",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    color = MelodyBubbleColors.Primary,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                )
             }
 
             markers.forEach { marker ->
@@ -1252,7 +1290,7 @@ private fun ListenerClusterMapBubble(
                 onClick = onClick,
             )
             .semantics {
-                contentDescription = "10미터 안에 겹친 리스너 ${listeners.size}명" +
+                contentDescription = "겹친 리스너 ${listeners.size}명" +
                     if (selected) ", 선택됨" else ""
             },
         horizontalAlignment = Alignment.CenterHorizontally,

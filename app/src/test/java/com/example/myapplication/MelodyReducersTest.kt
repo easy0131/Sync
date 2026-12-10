@@ -84,7 +84,7 @@ class MelodyReducersTest {
         colorHex = 0xFF25C76FL,
         displayPosition = DisplayPosition(0.3f, 0.4f),
         matchScore = score,
-        proximity = Proximity.WITHIN_10M,
+        proximity = Proximity.WITHIN_100M,
         isPlaying = false,
         currentTrack = null,
         commonGenres = emptyList()
