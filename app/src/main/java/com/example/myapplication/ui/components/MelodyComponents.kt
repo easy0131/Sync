@@ -129,8 +129,8 @@ fun PreviewNowPlayingBar(
             PreviewEqualizerBars(active = state.isPlaying)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(state.title.ifBlank { "미리듣기 준비 중" }, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(state.artist, color = MelodyBubbleColors.TextMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                Text(state.title.ifBlank { "재생 준비 중" }, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOfNotNull(state.artist, state.providerName).joinToString(" · "), color = MelodyBubbleColors.TextMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
             androidx.compose.material3.IconButton(
                 onClick = onTogglePause,
@@ -139,11 +139,11 @@ fun PreviewNowPlayingBar(
             ) {
                 Icon(
                     if (state.isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                    contentDescription = if (state.isPaused) "미리듣기 계속 재생" else "미리듣기 일시정지",
+                    contentDescription = if (state.isPaused) "계속 재생" else "일시정지",
                 )
             }
             androidx.compose.material3.IconButton(onClick = onStop, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Outlined.Stop, contentDescription = "미리듣기 정지")
+                Icon(Icons.Outlined.Stop, contentDescription = "재생 정지")
             }
         }
     }

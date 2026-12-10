@@ -60,6 +60,7 @@ android {
             quotedBuildConfig(configuredValue("GOOGLE_MAPS_API_KEY"))
         )
         manifestPlaceholders["GOOGLE_MAPS_API_KEY"] = configuredValue("GOOGLE_MAPS_API_KEY")
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", quotedBuildConfig(configuredValue("SPOTIFY_CLIENT_ID")))
     }
 
     buildTypes {
@@ -103,6 +104,9 @@ ksp {
 }
 
 dependencies {
+    implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
+    implementation("com.spotify.android:auth:5.0.0")
+    implementation("androidx.appcompat:appcompat:1.7.1")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

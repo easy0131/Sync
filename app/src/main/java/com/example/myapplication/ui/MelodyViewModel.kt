@@ -12,7 +12,7 @@ import com.example.myapplication.core.model.ProfileArtist
 import com.example.myapplication.core.model.MusicSearchResult
 import com.example.myapplication.core.model.ProfilePrivacySettings
 import com.example.myapplication.core.model.ProfileTrack
-import com.example.myapplication.audio.MusicPreviewPlayer
+import com.example.myapplication.music.playback.MusicServicePlayer
 import com.example.myapplication.data.DemoMelodyRepository
 import com.example.myapplication.MelodyApplication
 import com.example.myapplication.data.MelodyRepository
@@ -158,7 +158,7 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     private val locationLoungeRepository by lazy { com.example.myapplication.data.remote.LocationLoungeRepository() }
     private val realtimeClient = (application as MelodyApplication).realtimeClient
     private val presenceCoordinator = PresenceSyncCoordinator.get(application)
-    private val musicPreviewPlayer = MusicPreviewPlayer(application)
+    val musicServicePlayer = MusicServicePlayer(application)
     private val _loginState = MutableStateFlow<LoginUiState>(LoginUiState.Idle)
     private val _emailAvailabilityState = MutableStateFlow<EmailAvailabilityUiState>(EmailAvailabilityUiState.Idle)
     @Volatile private var accessToken: String? = null
@@ -175,8 +175,6 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     private val _musicSearchState = MutableStateFlow<MusicSearchUiState>(MusicSearchUiState.Idle)
     private val _genreCatalogState = MutableStateFlow(GenreCatalogUiState())
     private var musicSearchJob: Job? = null
-    private var nowPlayingPreviewJob: Job? = null
-    private var previewLookupJob: Job? = null
     private var followedNearbyTransitionJob: Job? = null
     private var followedNearbyHandle: String? = null
     private var followedNearbyProfileHandle: String? = null
@@ -189,7 +187,7 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     val buildingLoungeState = _buildingLoungeState.asStateFlow()
     val musicSearchState = _musicSearchState.asStateFlow()
     val genreCatalogState = _genreCatalogState.asStateFlow()
-    val previewPlaybackState = musicPreviewPlayer.state
+    val previewPlaybackState = musicServicePlayer.state
 
     init {
         loadGenreCatalog()
@@ -248,7 +246,7 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
                     followedNearbyProfileHandle = it.profileHandle ?: followedNearbyProfileHandle
                 }
                 val track = listener?.currentTrack
-                val preview = musicPreviewPlayer.state.value
+                val preview = musicServicePlayer.state.value
                 val previewActive = preview.isPlaying || preview.isPaused || preview.isLoading
                 if (!previewActive) {
                     followedNearbyTransitionJob?.cancel()
@@ -537,6 +535,8 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun clearSession(clearCredentials: Boolean = true) {
+        stopMusicPreview()
+        musicServicePlayer.disconnectSpotify()
         if (clearCredentials) ApiClient.clearSession()
         clearSelectedSubLounge()
         repository.logout()
@@ -615,36 +615,16 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun autoPlayPublicProfileNowPlaying(profile: com.example.myapplication.core.model.PublicProfile?) {
-        val currentPreview = musicPreviewPlayer.state.value
-        if (currentPreview.isPlaying || currentPreview.isPaused || currentPreview.isLoading) return
+        val currentPreview = musicServicePlayer.state.value
+        if (currentPreview.title.isNotBlank()) return
         clearFollowedNearbyPreview()
-        nowPlayingPreviewJob?.cancel()
-        musicPreviewPlayer.stop()
         val nowPlaying = profile?.nowPlaying
             ?.takeIf { !profile.isSelf && it.isPlaying }
             ?: return
-        repository.state.value.nearbyListeners
+        val listener = repository.state.value.nearbyListeners
             .firstOrNull { it.profileHandle == profile.profileHandle }
-            ?.let { listener ->
-                followedNearbyHandle = listener.nearbyHandle
-                followedNearbyProfileHandle = listener.profileHandle
-                followedNearbyTrackKey = previewFollowKey(nowPlaying.title, nowPlaying.artist)
-            }
-        nowPlayingPreviewJob = viewModelScope.launch {
-            musicPreviewPlayer.beginLookup(nowPlaying.title, nowPlaying.artist, nowPlaying.artworkUrl)
-            runCatching { musicSearchRepository.findTrackMedia(nowPlaying.title, nowPlaying.artist) }
-                .onSuccess { match ->
-                    match?.previewUrl?.let { previewUrl ->
-                        musicPreviewPlayer.play(
-                            previewUrl,
-                            nowPlaying.title,
-                            nowPlaying.artist,
-                            match.artworkUrl ?: nowPlaying.artworkUrl,
-                        )
-                    } ?: musicPreviewPlayer.stop("정확한 미리듣기를 찾지 못했어요.")
-                }
-                .onFailure { musicPreviewPlayer.stop("미리듣기를 찾지 못했어요.") }
-        }
+        playMusicPreview(nowPlaying.title, nowPlaying.artist, artworkUrl = nowPlaying.artworkUrl,
+            sourceNearbyHandle = listener?.nearbyHandle, sourceNearbyProfileHandle = listener?.profileHandle)
     }
 
     fun completeOnboarding(
@@ -714,11 +694,9 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
         sourceNearbyHandle: String? = null,
         sourceNearbyProfileHandle: String? = null,
     ) {
-        previewLookupJob?.cancel()
         followedNearbyTransitionJob?.cancel()
         followedNearbyTransitionJob = null
         followedNearbyPendingTrackKey = null
-        val requestedTrackKey = previewFollowKey(title, artist)
         val latestSource = if (sourceNearbyHandle == null && sourceNearbyProfileHandle == null) {
             null
         } else {
@@ -735,7 +713,6 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
         val resolvedArtist = latestTrack?.artist ?: artist
         val resolvedArtworkUrl = latestTrack?.artworkUrl ?: artworkUrl
         val resolvedTrackKey = previewFollowKey(resolvedTitle, resolvedArtist)
-        val resolvedPreviewUrl = previewUrl.takeIf { requestedTrackKey == resolvedTrackKey }
         (latestSource?.profileHandle ?: sourceNearbyProfileHandle)?.let {
             repository.recordTasteFeedback(it, "PREVIEW_PLAY")
         }
@@ -749,42 +726,23 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
                     ?.profileHandle
             followedNearbyTrackKey = resolvedTrackKey
         }
-        if (!resolvedPreviewUrl.isNullOrBlank()) {
-            musicPreviewPlayer.play(
-                resolvedPreviewUrl,
-                resolvedTitle,
-                resolvedArtist,
-                resolvedArtworkUrl,
-            )
-            return
-        }
-        musicPreviewPlayer.beginLookup(resolvedTitle, resolvedArtist, resolvedArtworkUrl)
-        previewLookupJob = viewModelScope.launch {
-            runCatching { musicSearchRepository.findTrackMedia(resolvedTitle, resolvedArtist) }
-                .onSuccess { match ->
-                    val url = match?.previewUrl
-                    if (url == null) {
-                        musicPreviewPlayer.stop("정확한 미리듣기를 찾지 못했어요.")
-                    } else {
-                        musicPreviewPlayer.play(
-                            url,
-                            resolvedTitle,
-                            resolvedArtist,
-                            match.artworkUrl ?: resolvedArtworkUrl,
-                        )
-                    }
-                }
-                .onFailure { musicPreviewPlayer.stop("미리듣기를 찾지 못했어요.") }
-        }
+        // iTunes remains a catalog source. Playback belongs to the user's selected music app.
+        musicServicePlayer.play(resolvedTitle, resolvedArtist, resolvedArtworkUrl)
     }
 
     fun stopMusicPreview() {
-        previewLookupJob?.cancel()
-        previewLookupJob = null
         clearFollowedNearbyPreview()
-        musicPreviewPlayer.stop()
+        musicServicePlayer.stop()
     }
-    fun toggleMusicPreviewPause() = musicPreviewPlayer.togglePauseResume()
+    fun toggleMusicPreviewPause() {
+        if (musicServicePlayer.state.value.isPlaying) clearFollowedNearbyPreview()
+        musicServicePlayer.togglePauseResume()
+    }
+
+    fun onMusicPlaybackBackgrounded() {
+        clearFollowedNearbyPreview()
+        musicServicePlayer.onBackground()
+    }
 
     private fun clearFollowedNearbyPreview() {
         followedNearbyTransitionJob?.cancel()
@@ -1236,7 +1194,7 @@ class MelodyViewModel(application: Application) : AndroidViewModel(application) 
         loungeSnapshotJob?.cancel()
         removeAccessTokenListener?.invoke()
         removeAccessTokenListener = null
-        musicPreviewPlayer.release()
+        musicServicePlayer.release()
         repository.close()
         super.onCleared()
     }

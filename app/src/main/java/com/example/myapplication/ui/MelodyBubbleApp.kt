@@ -129,6 +129,12 @@ fun MelodyBubbleApp(
     val previewPlaybackState by viewModel.previewPlaybackState.collectAsState()
     val buildingLoungeState by viewModel.buildingLoungeState.collectAsState()
     val context = LocalContext.current
+    var musicServicePicker by remember { mutableStateOf(false) }
+    com.example.myapplication.ui.components.MusicServiceDialogs(
+        player = viewModel.musicServicePlayer,
+        showPicker = musicServicePicker,
+        dismissPicker = { musicServicePicker = false },
+    )
     val snackbarHostState = remember { SnackbarHostState() }
     val permissionPreferences = remember {
         context.getSharedPreferences("melody-bubble-permission-prompts", android.content.Context.MODE_PRIVATE)
@@ -387,6 +393,7 @@ fun MelodyBubbleApp(
                     },
                     onOpenBlockedUsers = { navController.navigate(Route.BLOCKED_USERS) },
                     onLogout = viewModel::logout,
+                    onChooseMusicApp = { musicServicePicker = true },
                     onDeleteAccount = viewModel::deleteAccount,
                     modifier = Modifier.statusBarsPadding(),
                 )
@@ -557,7 +564,7 @@ fun MelodyBubbleApp(
                 onTogglePause = viewModel::toggleMusicPreviewPause,
                 onStop = viewModel::stopMusicPreview,
                 onOpenInMusicApp = {
-                    openMusicOnDevice(previewPlaybackState.title, previewPlaybackState.artist)
+                    viewModel.musicServicePlayer.openSelectedApp()
                 },
                 modifier = Modifier
                     .widthIn(max = 840.dp)

@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (!isChangingConfigurations) viewModel.stopMusicPreview()
+        if (!isChangingConfigurations) viewModel.onMusicPlaybackBackgrounded()
         if (receiverRegistered) {
             unregisterReceiver(sharingStateReceiver)
             receiverRegistered = false

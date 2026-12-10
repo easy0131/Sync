@@ -1293,7 +1293,7 @@ private fun ChatPreviewPlayer(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(state.title.ifBlank { "미리듣기 준비 중" }, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                Text(state.title.ifBlank { "재생 준비 중" }, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 Text(state.artist, color = MutedMint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
             }
             IconButton(onClick = onToggle, enabled = !state.isLoading, modifier = Modifier.size(32.dp)) {
@@ -2593,6 +2593,7 @@ fun SettingsScreen(
     onOpenBlockedUsers: () -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
+    onChooseMusicApp: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var visibilityEditing by rememberSaveable { mutableStateOf(false) }
@@ -2676,6 +2677,7 @@ fun SettingsScreen(
         item { SectionLabel("기기 기능") }
         item { SettingsLink(Icons.Outlined.Notifications, "자동 음악 감지", "재생 알림으로 현재 곡을 감지해요", onOpenNotificationAccess) }
         item { SectionLabel("계정") }
+        item { OutlinedButton(onClick = onChooseMusicApp, Modifier.fillMaxWidth().height(50.dp)) { Text("재생할 음악 앱 선택") } }
         item { OutlinedButton(onClick = onLogout, Modifier.fillMaxWidth().height(50.dp)) { Text("로그아웃") } }
         item { TextButton(onClick = { deleteConfirm = true }, Modifier.fillMaxWidth()) { Text("회원 탈퇴", color = MaterialTheme.colorScheme.error) } }
     }

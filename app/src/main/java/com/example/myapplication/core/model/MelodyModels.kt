@@ -257,6 +257,10 @@ data class PreviewPlaybackState(
     val isPlaying: Boolean = false,
     val isPaused: Boolean = false,
     val errorMessage: String? = null,
+    val providerName: String? = null,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val playbackAction: com.example.myapplication.music.playback.PlaybackAction? = null,
 )
 
 data class ProfilePrivacySettings(
